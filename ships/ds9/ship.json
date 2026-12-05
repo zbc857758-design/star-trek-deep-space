@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "id": "ds9",
+  "classId": "ds9",
+  "name": "深空九号空间站 DS9",
+  "shortName": "DS9",
+  "aliases": [
+    "ds9",
+    "深空九号",
+    "Deep Space 9"
+  ],
+  "class": "空间站",
+  "faction": "federation",
+  "role": "friendly",
+  "playable": true,
+  "kind": "station",
+  "model": "model.glb",
+  "length_m": 500,
+  "orientation": {
+    "nose": "+Z",
+    "up": "+Y"
+  },
+  "model_rotation_deg": [0, 0, 0],
+  "dockingPorts": [
+    {
+      "position": [0, -14.7, 225.1],
+      "direction": [0, 0, 1],
+      "radius_m": 12
+    },
+    {
+      "position": [-200.6, -14.7, -122.4],
+      "direction": [-0.866, 0, -0.5],
+      "radius_m": 12
+    },
+    {
+      "position": [200.6, -14.7, -122.4],
+      "direction": [0.866, 0, -0.5],
+      "radius_m": 12
+    }
+  ],
+  "defense": {
+    "armed": true,
+    "range_m": 5000,
+    "phaserDamage": 12,
+    "torpedoDamage": 45
+  },
+  "warp": {
+    "nacelles": []
+  },
+  "phaser": {
+    "ring": {
+      "center": [0, 60, 0],
+      "rotation_deg": [-90, 0, 0],
+      "radius_m": [60, 60],
+      "tube_m": 2,
+      "color": "#ffd66b"
+    },
+    "reload_s": 2
+  },
+  "torpedo": {
+    "launchers": [],
+    "reload_s": 8,
+    "magazine": 5,
+    "burstInterval_s": 1,
+    "reserve": 0,
+    "speed_mps": 24000
+  },
+  "shield": {
+    "center": [0, 0, 0],
+    "radius": [260, 200, 260],
+    "color": "#7fc4ff"
+  },
+  "audio": {},
+  "colliders": [
+    {
+      "type": "capsule",
+      "a": [0, -80, 0],
+      "b": [0, 80, 0],
+      "radius": 40
+    },
+    {
+      "type": "obb",
+      "center": [0, 0, 0],
+      "halfExtents": [230, 30, 230]
+    }
+  ]
+}

@@ -29,7 +29,9 @@
         "alt_m": 1200000,
         "inc_deg": 28,
         "node_deg": 20,
-        "phase": 0.6
+        "phase": 0.6,
+        "aboveStart": false,
+        "lateral_m": 0
       }
     },
     {
@@ -43,11 +45,35 @@
       ],
       "role": "friendly",
       "playable": true,
+      "dockedTo": {
+        "targetId": "earth-space-dock",
+        "port": 0
+      },
       "orbit": {
         "alt_m": 2600000,
         "inc_deg": 57,
         "node_deg": 140,
         "phase": 2.4
+      }
+    },
+    {
+      "id": "earth-space-dock",
+      "classId": "earth-space-dock",
+      "name": "地球轨道船坞 Earth Spacedock",
+      "shortName": "地球船坞",
+      "aliases": [
+        "earth spacedock",
+        "spacedock",
+        "地球轨道船坞",
+        "地球船坞"
+      ],
+      "role": "friendly",
+      "playable": true,
+      "kind": "station",
+      "orbit": {
+        "alt_m": 400000,
+        "aboveStart": true,
+        "lateral_m": 3000
       }
     }
   ]

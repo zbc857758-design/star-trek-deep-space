@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "id": "earth-space-dock",
+  "classId": "earth-space-dock",
+  "name": "地球轨道船坞 Earth Spacedock",
+  "shortName": "地球船坞",
+  "aliases": [
+    "earth spacedock",
+    "spacedock",
+    "地球轨道船坞",
+    "地球船坞"
+  ],
+  "class": "Spacedock",
+  "faction": "federation",
+  "role": "friendly",
+  "playable": true,
+  "kind": "station",
+  "interior_lights": true,
+  "model": "Federation_Spacedock_54.glb",
+  "length_m": 5795,
+  "orientation": {
+    "nose": "+Z",
+    "up": "+Y"
+  },
+  "model_rotation_deg": [
+    0,
+    0,
+    0
+  ],
+  "dockingPorts": [
+    {
+      "position": [
+        364.5,
+        1974.9,
+        6.3
+      ],
+      "direction": [
+        1,
+        0,
+        0
+      ],
+      "radius_m": 86.9
+    },
+    {
+      "position": [
+        0.8,
+        1971.4,
+        -359.6
+      ],
+      "direction": [
+        0,
+        0,
+        -1
+      ],
+      "radius_m": 86.9
+    },
+    {
+      "position": [
+        -364.5,
+        1978,
+        2.7
+      ],
+      "direction": [
+        -1,
+        0,
+        0
+      ],
+      "radius_m": 86.9
+    },
+    {
+      "position": [
+        -3.3,
+        1984.2,
+        369.4
+      ],
+      "direction": [
+        0,
+        0,
+        1
+      ],
+      "radius_m": 86.9
+    }
+  ],
+  "defense": {
+    "armed": true,
+    "range_m": 5000,
+    "phaserDamage": 12,
+    "torpedoDamage": 45
+  },
+  "dockedTo": null,
+  "orbit": null,
+  "warp": {
+    "nacelles": []
+  },
+  "phaser": {
+    "ring": {
+      "center": [
+        -39.34,
+        1981.26,
+        0
+      ],
+      "rotation_deg": [
+        -90,
+        0,
+        0
+      ],
+      "radius_m": [
+        1250,
+        1250
+      ],
+      "tube_m": 2.4,
+      "color": "#ffd66b"
+    },
+    "reload_s": 2
+  },
+  "torpedo": {
+    "launchers": [],
+    "reload_s": 8,
+    "magazine": 5,
+    "burstInterval_s": 1,
+    "reserve": 100,
+    "speed_mps": 24000
+  },
+  "shield": {
+    "center": [
+      0,
+      0,
+      4.9
+    ],
+    "radius": [
+      2032.2,
+      4636,
+      2030.7
+    ],
+    "color": "#4d8dff"
+  },
+  "audio": {
+    "phaser": "",
+    "torpedoLaunch": "",
+    "torpedoHit": ""
+  },
+  "colliders": []
+}

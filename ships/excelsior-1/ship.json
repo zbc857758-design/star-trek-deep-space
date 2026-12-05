@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "id": "excelsior-1",
+  "classId": "excelsior-1",
+  "name": "excelsior",
+  "shortName": "excelsior",
+  "aliases": [],
+  "class": "excelsior",
+  "faction": "federation",
+  "role": "player",
+  "playable": true,
+  "model": "u.s.s._excelsior_ncc-2000_variant_v2.glb",
+  "length_m": 641,
+  "orientation": {
+    "nose": "+Z",
+    "up": "+Y"
+  },
+  "model_rotation_deg": [
+    0,
+    0,
+    0
+  ],
+  "orbit": null,
+  "warp": {
+    "nacelles": [
+      {
+        "position": [
+          80,
+          50,
+          -215.4
+        ],
+        "radius_m": 28.845,
+        "color": "#6fb6ff"
+      },
+      {
+        "position": [
+          -80,
+          50,
+          -212.6
+        ],
+        "radius_m": 28.845,
+        "color": "#6fb6ff"
+      }
+    ]
+  },
+  "phaser": {
+    "ring": {
+      "center": [
+        0,
+        24.41,
+        198.45
+      ],
+      "rotation_deg": [
+        -90,
+        0,
+        0
+      ],
+      "radius_m": [
+        100,
+        100
+      ],
+      "tube_m": 2.4,
+      "color": "#ffd66b"
+    },
+    "reload_s": 2
+  },
+  "torpedo": {
+    "launchers": [
+      {
+        "position": [
+          0.1,
+          11.6,
+          221.4
+        ],
+        "direction": [
+          0,
+          -0.993,
+          0.114
+        ]
+      }
+    ],
+    "reload_s": 8,
+    "magazine": 5,
+    "burstInterval_s": 1,
+    "reserve": 100,
+    "speed_mps": 24000
+  },
+  "shield": {
+    "center": [
+      0,
+      0,
+      0
+    ],
+    "radius": [
+      255,
+      105,
+      377.59169485251584
+    ],
+    "color": "#4d8dff"
+  },
+  "audio": {
+    "phaser": "",
+    "torpedoLaunch": "",
+    "torpedoHit": ""
+  },
+  "colliders": []
+}

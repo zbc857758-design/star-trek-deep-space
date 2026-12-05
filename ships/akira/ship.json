@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "id": "akira",
+  "classId": "akira",
+  "name": "akira",
+  "shortName": "akira",
+  "aliases": [],
+  "class": "akira",
+  "faction": "federation",
+  "role": "player",
+  "playable": true,
+  "model": "akira.glb",
+  "length_m": 400,
+  "orientation": {
+    "nose": "-X",
+    "up": "+Y"
+  },
+  "model_rotation_deg": [
+    0,
+    0,
+    0
+  ],
+  "orbit": null,
+  "warp": {
+    "nacelles": [
+      {
+        "position": [
+          -124.3,
+          -2.8,
+          -156.3
+        ],
+        "radius_m": 18,
+        "color": "#6fb6ff"
+      },
+      {
+        "position": [
+          123.7,
+          -2.8,
+          -156.3
+        ],
+        "radius_m": 18,
+        "color": "#6fb6ff"
+      }
+    ]
+  },
+  "phaser": {
+    "ring": {
+      "center": [
+        -1.8,
+        -8.28,
+        95.9
+      ],
+      "rotation_deg": [
+        -90,
+        0,
+        0
+      ],
+      "radius_m": [
+        100.74,
+        91.7
+      ],
+      "tube_m": 2.4,
+      "color": "#ffd66b"
+    },
+    "reload_s": 2
+  },
+  "torpedo": {
+    "launchers": [
+      {
+        "position": [
+          0.2,
+          -24.9,
+          110.5
+        ],
+        "direction": [
+          -0.014,
+          -1,
+          0
+        ]
+      }
+    ],
+    "reload_s": 8,
+    "magazine": 10,
+    "burstInterval_s": 1,
+    "reserve": 500,
+    "speed_mps": 24000
+  },
+  "shield": {
+    "center": [
+      0,
+      0,
+      0
+    ],
+    "radius": [
+      211.75714491301244,
+      105,
+      244.3428903408386
+    ],
+    "color": "#4d8dff"
+  },
+  "audio": {
+    "phaser": "",
+    "torpedoLaunch": "",
+    "torpedoHit": ""
+  },
+  "colliders": []
+}

@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "id": "danube",
+  "classId": "danube",
+  "name": "danube",
+  "shortName": "danube",
+  "aliases": [],
+  "class": "danube",
+  "faction": "federation",
+  "role": "player",
+  "playable": true,
+  "kind": "ship",
+  "interior_lights": false,
+  "model": "star_trek_-_danube_class.glb",
+  "length_m": 23,
+  "orientation": {
+    "nose": "+Z",
+    "up": "+Y"
+  },
+  "model_rotation_deg": [
+    0,
+    0,
+    0
+  ],
+  "dockingPorts": [],
+  "defense": null,
+  "dockedTo": null,
+  "orbit": null,
+  "warp": {
+    "nacelles": []
+  },
+  "phaser": {
+    "ring": {
+      "center": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        -90,
+        0,
+        0
+      ],
+      "radius_m": [
+        150,
+        150
+      ],
+      "tube_m": 2.4,
+      "color": "#ffd66b"
+    },
+    "reload_s": 2
+  },
+  "torpedo": {
+    "launchers": [],
+    "reload_s": 8,
+    "magazine": 5,
+    "burstInterval_s": 1,
+    "reserve": 100,
+    "speed_mps": 24000
+  },
+  "shield": {
+    "center": [
+      0,
+      0,
+      0
+    ],
+    "radius": [
+      255,
+      105,
+      348
+    ],
+    "color": "#4d8dff"
+  },
+  "audio": {
+    "phaser": "",
+    "torpedoLaunch": "",
+    "torpedoHit": ""
+  },
+  "colliders": []
+}

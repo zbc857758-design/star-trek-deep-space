@@ -9,12 +9,48 @@
   "faction": "federation",
   "role": "friendly",
   "playable": true,
+  "kind": "ship",
   "model": "enterprise.glb",
   "length_m": 641,
   "orientation": {
     "nose": "+Z",
     "up": "+Y"
   },
+  "model_rotation_deg": [
+    0,
+    0,
+    0
+  ],
+  "dockingPorts": [
+    {
+      "position": [
+        0,
+        45,
+        300
+      ],
+      "direction": [
+        0,
+        0,
+        1
+      ],
+      "radius_m": 8
+    },
+    {
+      "position": [
+        0,
+        78,
+        20
+      ],
+      "direction": [
+        0,
+        1,
+        0
+      ],
+      "radius_m": 8
+    }
+  ],
+  "defense": null,
+  "dockedTo": null,
   "orbit": null,
   "warp": {
     "nacelles": [

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "note": "空间站安防默认参数。编辑器新建空间站时把这一份写进该站的 ship.json；游戏只读 ship.json，不在代码里写死数值。",
+  "defense": {
+    "armed": true,
+    "range_m": 5000,
+    "phaserDamage": 12,
+    "torpedoDamage": 45
+  }
+}
