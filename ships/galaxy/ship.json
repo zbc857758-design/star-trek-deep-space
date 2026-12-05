@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 1,
+  "id": "galaxy",
+  "classId": "galaxy",
+  "name": "银河级 Galaxy",
+  "shortName": "银河级",
+  "aliases": [],
+  "class": "Galaxy 银河级",
+  "faction": "federation",
+  "role": "friendly",
+  "playable": true,
+  "model": "enterprise.glb",
+  "length_m": 641,
+  "orientation": {
+    "nose": "+Z",
+    "up": "+Y"
+  },
+  "orbit": null,
+  "warp": {
+    "nacelles": [
+      {
+        "position": [
+          -104.2,
+          4.7,
+          -253
+        ],
+        "radius_m": 28.845,
+        "color": "#6fb6ff"
+      },
+      {
+        "position": [
+          107,
+          4.7,
+          -253
+        ],
+        "radius_m": 28.845,
+        "color": "#6fb6ff"
+      }
+    ]
+  },
+  "phaser": {
+    "ring": {
+      "center": [
+        1.1,
+        41.9,
+        127.31
+      ],
+      "rotation_deg": [
+        -90,
+        0,
+        0
+      ],
+      "radius_m": [
+        160.69,
+        134.85
+      ],
+      "tube_m": 2.4,
+      "color": "#ffd66b"
+    },
+    "reload_s": 2
+  },
+  "torpedo": {
+    "launchers": [
+      {
+        "position": [
+          -18,
+          -4,
+          120
+        ],
+        "direction": [
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "position": [
+          18,
+          -4,
+          120
+        ],
+        "direction": [
+          0,
+          0,
+          1
+        ]
+      }
+    ],
+    "reload_s": 6,
+    "magazine": 5,
+    "burstInterval_s": 1,
+    "reserve": 100,
+    "speed_mps": 24000
+  },
+  "shield": {
+    "center": [
+      0,
+      0,
+      0
+    ],
+    "radius": [
+      255,
+      105,
+      348
+    ],
+    "color": "#4d8dff"
+  },
+  "audio": {
+    "phaser": "audio/PhaserFire.mp3",
+    "torpedoLaunch": "audio/TorpedoLaunch.mp3",
+    "torpedoHit": "audio/TorpedoHit.mp3"
+  },
+  "colliders": [
+    {
+      "type": "obb",
+      "center": [
+        0,
+        44,
+        169.5
+      ],
+      "halfExtents": [
+        230,
+        30,
+        150
+      ]
+    },
+    {
+      "type": "obb",
+      "center": [
+        0,
+        -13,
+        -150
+      ],
+      "halfExtents": [
+        68,
+        59,
+        90
+      ]
+    },
+    {
+      "type": "capsule",
+      "a": [
+        0,
+        10,
+        55
+      ],
+      "b": [
+        0,
+        -20,
+        -70
+      ],
+      "radius": 46,
+      "orientation": "y"
+    },
+    {
+      "type": "capsule",
+      "a": [
+        -96,
+        -26,
+        -116
+      ],
+      "b": [
+        -96,
+        -26,
+        -286
+      ],
+      "radius": 34
+    },
+    {
+      "type": "capsule",
+      "a": [
+        96,
+        -26,
+        -116
+      ],
+      "b": [
+        96,
+        -26,
+        -286
+      ],
+      "radius": 34
+    }
+  ]
+}

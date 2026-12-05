@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "ships": [
+    {
+      "id": "enterprise-d",
+      "classId": "galaxy",
+      "name": "联邦星舰 企业号-D",
+      "shortName": "企业号",
+      "aliases": [
+        "enterprise",
+        "企业号",
+        "NCC-1701-D"
+      ],
+      "role": "player",
+      "playable": true
+    },
+    {
+      "id": "yamato",
+      "classId": "galaxy",
+      "name": "银河级 · 大和号",
+      "shortName": "大和号",
+      "aliases": [
+        "yamato",
+        "大和"
+      ],
+      "role": "friendly",
+      "playable": true,
+      "orbit": {
+        "alt_m": 1200000,
+        "inc_deg": 28,
+        "node_deg": 20,
+        "phase": 0.6
+      }
+    },
+    {
+      "id": "odyssey",
+      "classId": "galaxy",
+      "name": "银河级 · 奥德赛号",
+      "shortName": "奥德赛号",
+      "aliases": [
+        "odyssey",
+        "奥德赛"
+      ],
+      "role": "friendly",
+      "playable": true,
+      "orbit": {
+        "alt_m": 2600000,
+        "inc_deg": 57,
+        "node_deg": 140,
+        "phase": 2.4
+      }
+    }
+  ]
+}
