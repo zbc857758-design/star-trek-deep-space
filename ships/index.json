@@ -15,26 +15,6 @@
       "playable": true
     },
     {
-      "id": "yamato",
-      "classId": "galaxy",
-      "name": "银河级 · 大和号",
-      "shortName": "大和号",
-      "aliases": [
-        "yamato",
-        "大和"
-      ],
-      "role": "friendly",
-      "playable": true,
-      "orbit": {
-        "alt_m": 1200000,
-        "inc_deg": 28,
-        "node_deg": 20,
-        "phase": 0.6,
-        "aboveStart": false,
-        "lateral_m": 0
-      }
-    },
-    {
       "id": "odyssey",
       "classId": "galaxy",
       "name": "银河级 · 奥德赛号",
@@ -48,12 +28,54 @@
       "dockedTo": {
         "targetId": "earth-space-dock",
         "port": 0
-      },
+      }
+    },
+    {
+      "id": "excelsior-docked",
+      "classId": "excelsior-1",
+      "name": "精进级 · 精进号",
+      "shortName": "精进号",
+      "aliases": [
+        "excelsior",
+        "精进"
+      ],
+      "role": "friendly",
+      "playable": true,
+      "dockedTo": {
+        "targetId": "earth-space-dock",
+        "port": 2
+      }
+    },
+    {
+      "id": "excelsior-orbit",
+      "classId": "excelsior-1",
+      "name": "精进级 · 探索号",
+      "shortName": "探索号",
+      "role": "friendly",
+      "playable": true,
       "orbit": {
-        "alt_m": 2600000,
-        "inc_deg": 57,
-        "node_deg": 140,
-        "phase": 2.4
+        "alt_m": 1200000,
+        "inc_deg": 33,
+        "node_deg": 60,
+        "phase": 1.2,
+        "aboveStart": false,
+        "lateral_m": 0
+      }
+    },
+    {
+      "id": "defiant",
+      "classId": "Defiant",
+      "name": "挑战级 · 挑战号",
+      "shortName": "挑战号",
+      "role": "friendly",
+      "playable": true,
+      "orbit": {
+        "alt_m": 900000,
+        "inc_deg": 45,
+        "node_deg": 200,
+        "phase": 2.0,
+        "aboveStart": false,
+        "lateral_m": 0
       }
     },
     {
