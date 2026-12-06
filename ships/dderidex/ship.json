@@ -1,0 +1,175 @@
+{
+  "schemaVersion": 1,
+  "id": "dderidex",
+  "classId": "dderidex",
+  "name": "dderidex",
+  "shortName": "dderidex",
+  "aliases": [],
+  "class": "dderidex",
+  "faction": "federation",
+  "role": "player",
+  "playable": true,
+  "sceneDefault": true,
+  "kind": "ship",
+  "interior_lights": true,
+  "model": "Dderidex_class_Warbird_Early_.glb",
+  "length_m": 641,
+  "orientation": {
+    "nose": "+Z",
+    "up": "+Y"
+  },
+  "model_rotation_deg": [
+    0,
+    0,
+    0
+  ],
+  "dockingPorts": [
+    {
+      "position": [
+        0.5,
+        -28.3,
+        305.3
+      ],
+      "direction": [
+        0,
+        0,
+        1
+      ],
+      "radius_m": 9.6
+    }
+  ],
+  "defense": null,
+  "dockedTo": null,
+  "orbit": null,
+  "warp": {
+    "nacelles": [
+      {
+        "position": [
+          245.7,
+          1.5,
+          -73.7
+        ],
+        "radius_m": 28.845,
+        "color": "#6fb6ff"
+      },
+      {
+        "position": [
+          -245.7,
+          4.6,
+          -79.6
+        ],
+        "radius_m": 28.845,
+        "color": "#6fb6ff"
+      }
+    ]
+  },
+  "phaser": {
+    "emitter_mode": "points",
+    "emitters": [
+      [
+        235.1,
+        -4,
+        91.9
+      ],
+      [
+        -233.8,
+        -2.8,
+        92
+      ]
+    ],
+    "color": "#19d749",
+    "ring": {
+      "center": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        -90,
+        0,
+        0
+      ],
+      "radius_m": [
+        150,
+        150
+      ],
+      "tube_m": 2.4,
+      "color": "#19d749"
+    },
+    "reload_s": 2,
+    "accuracy_k_m": 50000
+  },
+  "torpedo": {
+    "launchers": [
+      {
+        "position": [
+          0,
+          -25.9,
+          304.4
+        ],
+        "direction": [
+          0,
+          0.326,
+          0.945
+        ]
+      },
+      {
+        "position": [
+          0.8,
+          2.3,
+          -320.5
+        ],
+        "direction": [
+          0,
+          -0.02,
+          -1
+        ]
+      }
+    ],
+    "color": "#37ae45",
+    "reload_s": 8,
+    "magazine": 5,
+    "burstInterval_s": 1,
+    "reserve": 100,
+    "speed_mps": 6000
+  },
+  "shield": {
+    "center": [
+      0,
+      0,
+      0
+    ],
+    "radius": [
+      255,
+      105,
+      348
+    ],
+    "color": "#4d8dff"
+  },
+  "health": {
+    "shield": 10000,
+    "hull": 10000
+  },
+  "pulse": {
+    "pairs": [],
+    "spacing_m": 0.1,
+    "color": "#ffd66b",
+    "size_m": 3,
+    "speed_mps": 1500,
+    "damage": 50,
+    "interval_s": 0.2,
+    "cooldown_s": 4,
+    "hitRadius_m": 60,
+    "energyPerShot": 1,
+    "energyMax": 100,
+    "energyRegen": 5,
+    "duration_s": 1.28
+  },
+  "audio": {
+    "phaser": "",
+    "torpedoLaunch": "",
+    "torpedoHit": "",
+    "pulse": ""
+  },
+  "colliders": []
+}

@@ -97,6 +97,50 @@
         "aboveStart": true,
         "lateral_m": 3000
       }
+    },
+    {
+      "id": "akira",
+      "classId": "akira",
+      "name": "联邦星舰 阿基拉号",
+      "shortName": "阿基拉号",
+      "aliases": ["akira", "阿基拉"],
+      "role": "friendly",
+      "playable": true
+    },
+    {
+      "id": "danube",
+      "classId": "danube",
+      "name": "联邦星舰 多瑙河号",
+      "shortName": "多瑙河号",
+      "aliases": ["danube", "多瑙河"],
+      "role": "friendly",
+      "playable": true
+    },
+    {
+      "id": "dderidex",
+      "classId": "dderidex",
+      "name": "罗穆兰战鸟 德尔德里克斯号",
+      "shortName": "德尔德里克斯号",
+      "aliases": ["dderidex", "warbird", "战鸟"],
+      "class": "德尔德里克斯级",
+      "faction": "romulan",
+      "role": "enemy",
+      "playable": true
+    },
+    {
+      "id": "ds9",
+      "classId": "ds9",
+      "name": "深空九号空间站 DS9",
+      "shortName": "DS9",
+      "aliases": ["ds9", "deep space nine", "深空九号"],
+      "role": "friendly",
+      "playable": true,
+      "kind": "station",
+      "orbit": {
+        "alt_m": 400000,
+        "aboveStart": true,
+        "lateral_m": -3000
+      }
     }
   ]
 }

@@ -56,7 +56,7 @@
     "magazine": 5,
     "burstInterval_s": 1,
     "reserve": 100,
-    "speed_mps": 24000
+    "speed_mps": 6000
   },
   "shield": {
     "center": [

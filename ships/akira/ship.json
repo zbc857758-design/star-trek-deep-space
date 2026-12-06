@@ -9,6 +9,8 @@
   "faction": "federation",
   "role": "player",
   "playable": true,
+  "kind": "ship",
+  "interior_lights": false,
   "model": "akira.glb",
   "length_m": 400,
   "orientation": {
@@ -20,6 +22,36 @@
     0,
     0
   ],
+  "dockingPorts": [
+    {
+      "position": [
+        -2.7,
+        -11.2,
+        198.7
+      ],
+      "direction": [
+        -0.000999997500009375,
+        0.00199999500001875,
+        0.9999975000093749
+      ],
+      "radius_m": 6
+    },
+    {
+      "position": [
+        -3.7,
+        -10,
+        56.68
+      ],
+      "direction": [
+        0,
+        0,
+        -1
+      ],
+      "radius_m": 6
+    }
+  ],
+  "defense": null,
+  "dockedTo": null,
   "orbit": null,
   "warp": {
     "nacelles": [
@@ -83,7 +115,7 @@
     "magazine": 10,
     "burstInterval_s": 1,
     "reserve": 500,
-    "speed_mps": 24000
+    "speed_mps": 6000
   },
   "shield": {
     "center": [

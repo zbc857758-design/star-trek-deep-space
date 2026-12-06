@@ -14,6 +14,7 @@
   "faction": "federation",
   "role": "friendly",
   "playable": true,
+  "sceneDefault": true,
   "kind": "station",
   "interior_lights": true,
   "model": "Federation_Spacedock_54.glb",
@@ -93,6 +94,9 @@
     "nacelles": []
   },
   "phaser": {
+    "emitter_mode": "ring",
+    "emitters": [],
+    "color": "#ffd66b",
     "ring": {
       "center": [
         -39.34,
@@ -111,15 +115,21 @@
       "tube_m": 2.4,
       "color": "#ffd66b"
     },
-    "reload_s": 2
+    "reload_s": 2,
+    "shieldDamage": 25,
+    "hullDamage": 20,
+    "accuracy_k_m": 50000
   },
   "torpedo": {
     "launchers": [],
+    "color": "#ff5a3c",
     "reload_s": 8,
     "magazine": 5,
     "burstInterval_s": 1,
     "reserve": 100,
-    "speed_mps": 24000
+    "speed_mps": 6000,
+    "shieldDamage": 350,
+    "hullDamage": 300
   },
   "shield": {
     "center": [
@@ -134,10 +144,30 @@
     ],
     "color": "#4d8dff"
   },
+  "health": {
+    "shield": 1000,
+    "hull": 1000
+  },
+  "pulse": {
+    "pairs": [],
+    "spacing_m": 0.8,
+    "color": "#ffd66b",
+    "size_m": 3,
+    "speed_mps": 1500,
+    "damage": 50,
+    "interval_s": 0.2,
+    "cooldown_s": 4,
+    "hitRadius_m": 60,
+    "energyPerShot": 1,
+    "energyMax": 100,
+    "energyRegen": 5,
+    "duration_s": 1.28
+  },
   "audio": {
     "phaser": "",
     "torpedoLaunch": "",
-    "torpedoHit": ""
+    "torpedoHit": "",
+    "pulse": ""
   },
   "colliders": []
 }

@@ -9,6 +9,7 @@
   "faction": "federation",
   "role": "friendly",
   "playable": true,
+  "sceneDefault": true,
   "kind": "ship",
   "interior_lights": true,
   "model": "Defiant_class.glb",
@@ -90,7 +91,10 @@
       "tube_m": 2.4,
       "color": "#ffd66b"
     },
-    "reload_s": 2
+    "reload_s": 2,
+    "shieldDamage": 25,
+    "hullDamage": 20,
+    "accuracy_k_m": 50000
   },
   "torpedo": {
     "launchers": [
@@ -112,7 +116,9 @@
     "magazine": 5,
     "burstInterval_s": 1,
     "reserve": 100,
-    "speed_mps": 24000
+    "speed_mps": 6000,
+    "shieldDamage": 350,
+    "hullDamage": 300
   },
   "shield": {
     "center": [
@@ -126,6 +132,10 @@
       93.5
     ],
     "color": "#4d8dff"
+  },
+  "health": {
+    "shield": 10000,
+    "hull": 10000
   },
   "pulse": {
     "pairs": [
@@ -141,7 +151,9 @@
     "color": "#ffd66b",
     "size_m": 3,
     "speed_mps": 1500,
-    "damage": 0.05,
+    "damage": 50,
+    "shieldDamage": 200,
+    "hullDamage": 100,
     "interval_s": 0.2,
     "cooldown_s": 4,
     "hitRadius_m": 60,
