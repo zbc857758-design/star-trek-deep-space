@@ -1,0 +1,212 @@
+{
+  "schemaVersion": 1,
+  "id": "Miranda",
+  "classId": "Miranda",
+  "name": "Miranda",
+  "shortName": "Miranda",
+  "aliases": [],
+  "class": "Miranda",
+  "faction": "federation",
+  "role": "friendly",
+  "playable": true,
+  "sceneDefault": true,
+  "kind": "ship",
+  "interior_lights": true,
+  "model": "Miranda_class__lowpoly.glb",
+  "length_m": 238,
+  "orientation": {
+    "nose": "+Z",
+    "up": "+Y"
+  },
+  "model_rotation_deg": [
+    0,
+    0,
+    0
+  ],
+  "dockingPorts": [
+    {
+      "position": [
+        1.2,
+        2.1,
+        117.5
+      ],
+      "direction": [
+        0.052314760234474476,
+        0,
+        0.9986306453647461
+      ],
+      "radius_m": 3.6
+    },
+    {
+      "position": [
+        27.7,
+        3.3,
+        -28.62
+      ],
+      "direction": [
+        0,
+        0,
+        -1
+      ],
+      "radius_m": 3.6
+    },
+    {
+      "position": [
+        -29.6,
+        5.3,
+        -25.64
+      ],
+      "direction": [
+        0,
+        0,
+        -1
+      ],
+      "radius_m": 3.6
+    }
+  ],
+  "defense": null,
+  "dockedTo": null,
+  "placement": "orbit",
+  "orbit": null,
+  "fixed": null,
+  "patrol": null,
+  "warp": {
+    "nacelles": [
+      {
+        "position": [
+          61.9,
+          -23.3,
+          -61
+        ],
+        "radius_m": 10.709999999999999,
+        "color": "#6fb6ff"
+      },
+      {
+        "position": [
+          -62.7,
+          -22.5,
+          -61.2
+        ],
+        "radius_m": 10.709999999999999,
+        "color": "#6fb6ff"
+      }
+    ]
+  },
+  "phaser": {
+    "emitter_mode": "points",
+    "emitters": [
+      [
+        -0.4,
+        8,
+        76.5
+      ],
+      [
+        -31.3,
+        7.7,
+        44.4
+      ],
+      [
+        30.3,
+        7.7,
+        44.5
+      ],
+      [
+        26.2,
+        -1.8,
+        46.4
+      ],
+      [
+        -1.1,
+        -1.7,
+        73.9
+      ]
+    ],
+    "color": "#ffd66b",
+    "ring": {
+      "center": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": [
+        -90,
+        0,
+        0
+      ],
+      "radius_m": [
+        150,
+        150
+      ],
+      "tube_m": 2.4,
+      "color": "#ffd66b"
+    },
+    "reload_s": 2,
+    "shieldDamage": 25,
+    "hullDamage": 20,
+    "accuracy_k_m": 50000
+  },
+  "torpedo": {
+    "launchers": [
+      {
+        "position": [
+          -4.2,
+          -6.2,
+          62.8
+        ],
+        "direction": [
+          -0.089,
+          -0.939,
+          0.332
+        ]
+      }
+    ],
+    "color": "#ff5a3c",
+    "reload_s": 8,
+    "magazine": 5,
+    "burstInterval_s": 1,
+    "reserve": 100,
+    "speed_mps": 6000,
+    "shieldDamage": 350,
+    "hullDamage": 300
+  },
+  "shield": {
+    "center": [
+      -0.6,
+      0,
+      0
+    ],
+    "radius": [
+      115.64757514284837,
+      50.2,
+      173.0323911552809
+    ],
+    "color": "#4d8dff"
+  },
+  "health": {
+    "shield": 10000,
+    "hull": 10000
+  },
+  "pulse": {
+    "pairs": [],
+    "spacing_m": 0.8,
+    "color": "#ffd66b",
+    "size_m": 3,
+    "speed_mps": 1500,
+    "damage": 50,
+    "shieldDamage": 50,
+    "hullDamage": 50,
+    "interval_s": 0.2,
+    "cooldown_s": 4,
+    "energyPerShot": 1,
+    "energyMax": 100,
+    "energyRegen": 5,
+    "duration_s": 1.28
+  },
+  "audio": {
+    "phaser": "",
+    "torpedoLaunch": "",
+    "torpedoHit": "",
+    "pulse": ""
+  },
+  "colliders": []
+}

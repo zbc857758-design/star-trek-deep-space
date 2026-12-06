@@ -12,7 +12,19 @@
         "NCC-1701-D"
       ],
       "role": "player",
-      "playable": true
+      "playable": true,
+      "placement": "orbit",
+      "kind": "ship",
+      "orbit": {
+        "bodyKey": "earth",
+        "alt_m": 1200000,
+        "inc_deg": 28,
+        "node_deg": 20,
+        "phase": 0,
+        "direction": "prograde",
+        "aboveStart": false,
+        "lateral_m": 0
+      }
     },
     {
       "id": "odyssey",
@@ -28,7 +40,9 @@
       "dockedTo": {
         "targetId": "earth-space-dock",
         "port": 0
-      }
+      },
+      "placement": "orbit",
+      "kind": "ship"
     },
     {
       "id": "excelsior-docked",
@@ -44,7 +58,9 @@
       "dockedTo": {
         "targetId": "earth-space-dock",
         "port": 2
-      }
+      },
+      "placement": "orbit",
+      "kind": "ship"
     },
     {
       "id": "excelsior-orbit",
@@ -60,7 +76,9 @@
         "phase": 1.2,
         "aboveStart": false,
         "lateral_m": 0
-      }
+      },
+      "placement": "orbit",
+      "kind": "ship"
     },
     {
       "id": "defiant",
@@ -73,10 +91,12 @@
         "alt_m": 900000,
         "inc_deg": 45,
         "node_deg": 200,
-        "phase": 2.0,
+        "phase": 2,
         "aboveStart": false,
         "lateral_m": 0
-      }
+      },
+      "placement": "orbit",
+      "kind": "ship"
     },
     {
       "id": "earth-space-dock",
@@ -96,43 +116,67 @@
         "alt_m": 400000,
         "aboveStart": true,
         "lateral_m": 3000
-      }
+      },
+      "placement": "orbit"
     },
     {
       "id": "akira",
       "classId": "akira",
       "name": "联邦星舰 阿基拉号",
       "shortName": "阿基拉号",
-      "aliases": ["akira", "阿基拉"],
+      "aliases": [
+        "akira",
+        "阿基拉"
+      ],
       "role": "friendly",
-      "playable": true
+      "playable": true,
+      "placement": "orbit",
+      "kind": "ship",
+      "orbit": {
+        "bodyKey": "earth",
+        "alt_m": 1200000,
+        "inc_deg": 28,
+        "node_deg": 20,
+        "phase": 5.1,
+        "direction": "prograde",
+        "aboveStart": false,
+        "lateral_m": 0
+      }
     },
     {
       "id": "danube",
       "classId": "danube",
       "name": "联邦星舰 多瑙河号",
       "shortName": "多瑙河号",
-      "aliases": ["danube", "多瑙河"],
+      "aliases": [
+        "danube",
+        "多瑙河"
+      ],
       "role": "friendly",
-      "playable": true
-    },
-    {
-      "id": "dderidex",
-      "classId": "dderidex",
-      "name": "罗穆兰战鸟 德尔德里克斯号",
-      "shortName": "德尔德里克斯号",
-      "aliases": ["dderidex", "warbird", "战鸟"],
-      "class": "德尔德里克斯级",
-      "faction": "romulan",
-      "role": "enemy",
-      "playable": true
+      "playable": true,
+      "placement": "orbit",
+      "kind": "ship",
+      "orbit": {
+        "bodyKey": "earth",
+        "alt_m": 1200000,
+        "inc_deg": 28,
+        "node_deg": 20,
+        "phase": 5.95,
+        "direction": "prograde",
+        "aboveStart": false,
+        "lateral_m": 0
+      }
     },
     {
       "id": "ds9",
       "classId": "ds9",
       "name": "深空九号空间站 DS9",
       "shortName": "DS9",
-      "aliases": ["ds9", "deep space nine", "深空九号"],
+      "aliases": [
+        "ds9",
+        "deep space nine",
+        "深空九号"
+      ],
       "role": "friendly",
       "playable": true,
       "kind": "station",
@@ -140,6 +184,95 @@
         "alt_m": 400000,
         "aboveStart": true,
         "lateral_m": -3000
+      },
+      "placement": "orbit"
+    },
+    {
+      "id": "earth-space-dock-2",
+      "classId": "earth-space-dock",
+      "name": "地球轨道船坞 Earth Spacedock 2",
+      "shortName": "地球船坞 2",
+      "role": "friendly",
+      "kind": "station",
+      "placement": "orbit",
+      "orbit": {
+        "bodyKey": "mars",
+        "alt_m": 500000,
+        "inc_deg": 106,
+        "node_deg": 20,
+        "phase": 1.3668146928204132,
+        "direction": "prograde",
+        "aboveStart": false,
+        "lateral_m": 0
+      }
+    },
+    {
+      "id": "akira-2",
+      "classId": "akira",
+      "name": "akira 2",
+      "shortName": "akira 2",
+      "role": "friendly",
+      "kind": "ship",
+      "placement": "orbit",
+      "orbit": {
+        "bodyKey": "mars",
+        "alt_m": 500000,
+        "inc_deg": 28,
+        "node_deg": 20,
+        "phase": 2.2168146928204138,
+        "direction": "prograde",
+        "aboveStart": false,
+        "lateral_m": 0
+      },
+      "dockedTo": {
+        "targetId": "earth-space-dock-2",
+        "port": 0
+      }
+    },
+    {
+      "id": "excelsior-1",
+      "classId": "excelsior-1",
+      "name": "excelsior 3",
+      "shortName": "excelsior 3",
+      "role": "friendly",
+      "kind": "ship",
+      "placement": "orbit",
+      "orbit": {
+        "bodyKey": "mars",
+        "alt_m": 500000,
+        "inc_deg": 28,
+        "node_deg": 20,
+        "phase": 3.0668146928204134,
+        "direction": "prograde",
+        "aboveStart": false,
+        "lateral_m": 0
+      },
+      "dockedTo": {
+        "targetId": "earth-space-dock-2",
+        "port": 1
+      }
+    },
+    {
+      "id": "Miranda",
+      "classId": "Miranda",
+      "name": "Miranda1",
+      "shortName": "Miranda1",
+      "role": "friendly",
+      "kind": "ship",
+      "placement": "orbit",
+      "orbit": {
+        "bodyKey": "mars",
+        "alt_m": 500000,
+        "inc_deg": 28,
+        "node_deg": 20,
+        "phase": 3.916814692820413,
+        "direction": "prograde",
+        "aboveStart": false,
+        "lateral_m": 0
+      },
+      "dockedTo": {
+        "targetId": "earth-space-dock-2",
+        "port": 2
       }
     }
   ]

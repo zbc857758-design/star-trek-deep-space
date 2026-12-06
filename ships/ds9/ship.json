@@ -2,40 +2,118 @@
   "schemaVersion": 1,
   "id": "ds9",
   "classId": "ds9",
-  "name": "深空九号空间站 DS9",
-  "shortName": "DS9",
-  "aliases": [
-    "ds9",
-    "深空九号",
-    "Deep Space 9"
-  ],
-  "class": "空间站",
+  "name": "ds9",
+  "shortName": "ds9",
+  "aliases": [],
+  "class": "ds9",
   "faction": "federation",
   "role": "friendly",
   "playable": true,
+  "sceneDefault": true,
   "kind": "station",
-  "model": "model.glb",
-  "length_m": 500,
+  "interior_lights": true,
+  "model": "Deep_Space_9_Gerlach_.glb",
+  "length_m": 1500,
   "orientation": {
     "nose": "+Z",
     "up": "+Y"
   },
-  "model_rotation_deg": [0, 0, 0],
+  "model_rotation_deg": [
+    0,
+    0,
+    0
+  ],
   "dockingPorts": [
     {
-      "position": [0, -14.7, 225.1],
-      "direction": [0, 0, 1],
-      "radius_m": 12
+      "position": [
+        -221.9,
+        482.9,
+        -124.2
+      ],
+      "direction": [
+        0.866019052628739,
+        0,
+        0.5000110003630133
+      ],
+      "radius_m": 22.5
     },
     {
-      "position": [-200.6, -14.7, -122.4],
-      "direction": [-0.866, 0, -0.5],
-      "radius_m": 12
+      "position": [
+        221.1,
+        482.7,
+        -125.6
+      ],
+      "direction": [
+        -0.866019052628739,
+        0,
+        0.5000110003630133
+      ],
+      "radius_m": 22.5
     },
     {
-      "position": [200.6, -14.7, -122.4],
-      "direction": [0.866, 0, -0.5],
-      "radius_m": 12
+      "position": [
+        0.8,
+        482.4,
+        258.5
+      ],
+      "direction": [
+        0,
+        0,
+        -1
+      ],
+      "radius_m": 22.5
+    },
+    {
+      "position": [
+        -1.4,
+        -8.9,
+        -725.5
+      ],
+      "direction": [
+        -0.007999744012287344,
+        0,
+        -0.999968001535918
+      ],
+      "radius_m": 22.5
+    },
+    {
+      "position": [
+        -362.6,
+        -12.1,
+        -621.7
+      ],
+      "direction": [
+        -0.5069764261442637,
+        0,
+        -0.8619599197955726
+      ],
+      "radius_m": 22.5
+    },
+    {
+      "position": [
+        614.7,
+        -9,
+        -351
+      ],
+      "direction": [
+        0.8750520671470389,
+        0,
+        -0.48402880057047637
+      ],
+      "radius_m": 22.5
+    },
+    {
+      "position": [
+        -4.8,
+        -15,
+        712.1
+      ],
+      "direction": [
+        -0.018996571428257877,
+        0,
+        0.9998195488556777
+      ],
+      "radius_m": 22.5
     }
   ],
   "defense": {
@@ -44,44 +122,158 @@
     "phaserDamage": 12,
     "torpedoDamage": 45
   },
+  "dockedTo": null,
+  "placement": "orbit",
+  "orbit": null,
+  "fixed": null,
+  "patrol": null,
   "warp": {
     "nacelles": []
   },
   "phaser": {
+    "emitter_mode": "points",
+    "emitters": [
+      [
+        -157.7,
+        43,
+        233.3
+      ],
+      [
+        272,
+        46.3,
+        45.7
+      ],
+      [
+        -149.1,
+        46.3,
+        -219.6
+      ],
+      [
+        -181.1,
+        -4.8,
+        -714.3
+      ],
+      [
+        -498.1,
+        -8,
+        563.2
+      ],
+      [
+        700.3,
+        -8,
+        268.8
+      ]
+    ],
+    "color": "#ffd66b",
     "ring": {
-      "center": [0, 60, 0],
-      "rotation_deg": [-90, 0, 0],
-      "radius_m": [60, 60],
-      "tube_m": 2,
+      "center": [
+        97.6,
+        46,
+        261.5
+      ],
+      "rotation_deg": [
+        -90,
+        0,
+        0
+      ],
+      "radius_m": [
+        150,
+        150
+      ],
+      "tube_m": 2.4,
       "color": "#ffd66b"
     },
-    "reload_s": 2
+    "reload_s": 2,
+    "shieldDamage": 25,
+    "hullDamage": 20,
+    "accuracy_k_m": 50000
   },
   "torpedo": {
-    "launchers": [],
+    "launchers": [
+      {
+        "position": [
+          33.2,
+          261.4,
+          595.7
+        ],
+        "direction": [
+          0.971,
+          0.24,
+          -0.014
+        ]
+      },
+      {
+        "position": [
+          538,
+          206.4,
+          -279.3
+        ],
+        "direction": [
+          -0.307,
+          0.936,
+          0.173
+        ]
+      },
+      {
+        "position": [
+          -485.7,
+          306,
+          -251.5
+        ],
+        "direction": [
+          -0.5,
+          0,
+          0.866
+        ]
+      }
+    ],
+    "color": "#ff5a3c",
     "reload_s": 8,
     "magazine": 5,
     "burstInterval_s": 1,
-    "reserve": 0,
-    "speed_mps": 6000
+    "reserve": 100,
+    "speed_mps": 6000,
+    "shieldDamage": 350,
+    "hullDamage": 300
   },
   "shield": {
-    "center": [0, 0, 0],
-    "radius": [260, 200, 260],
-    "color": "#7fc4ff"
+    "center": [
+      0,
+      0,
+      0
+    ],
+    "radius": [
+      825,
+      579.78294709743,
+      821.9
+    ],
+    "color": "#4d8dff"
   },
-  "audio": {},
-  "colliders": [
-    {
-      "type": "capsule",
-      "a": [0, -80, 0],
-      "b": [0, 80, 0],
-      "radius": 40
-    },
-    {
-      "type": "obb",
-      "center": [0, 0, 0],
-      "halfExtents": [230, 30, 230]
-    }
-  ]
+  "health": {
+    "shield": 100000,
+    "hull": 100000
+  },
+  "pulse": {
+    "pairs": [],
+    "spacing_m": 0.8,
+    "color": "#ffd66b",
+    "size_m": 3,
+    "speed_mps": 1500,
+    "damage": 50,
+    "shieldDamage": 50,
+    "hullDamage": 50,
+    "interval_s": 0.2,
+    "cooldown_s": 4,
+    "energyPerShot": 1,
+    "energyMax": 100,
+    "energyRegen": 5,
+    "duration_s": 1.28
+  },
+  "audio": {
+    "phaser": "",
+    "torpedoLaunch": "",
+    "torpedoHit": "",
+    "pulse": ""
+  },
+  "colliders": []
 }
