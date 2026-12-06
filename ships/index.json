@@ -274,6 +274,52 @@
         "targetId": "earth-space-dock-2",
         "port": 2
       }
+    },
+    {
+      "id": "ncc-785856",
+      "classId": "danube",
+      "name": "ncc-785856",
+      "shortName": "ncc-785856",
+      "role": "friendly",
+      "kind": "ship",
+      "placement": "orbit",
+      "orbit": {
+        "bodyKey": "earth",
+        "alt_m": 1200000,
+        "inc_deg": 28,
+        "node_deg": 20,
+        "phase": 4.766814692820413,
+        "direction": "prograde",
+        "aboveStart": false,
+        "lateral_m": 0
+      },
+      "dockedTo": {
+        "targetId": "akira",
+        "port": 1
+      }
+    },
+    {
+      "id": "ncc-64963936",
+      "classId": "danube",
+      "name": "ncc-64963936",
+      "shortName": "ncc-64963936",
+      "role": "friendly",
+      "kind": "ship",
+      "placement": "orbit",
+      "orbit": {
+        "bodyKey": "earth",
+        "alt_m": 1200000,
+        "inc_deg": 28,
+        "node_deg": 20,
+        "phase": 5.616814692820414,
+        "direction": "prograde",
+        "aboveStart": false,
+        "lateral_m": 0
+      },
+      "dockedTo": {
+        "targetId": "excelsior-docked",
+        "port": 1
+      }
     }
   ]
 }
