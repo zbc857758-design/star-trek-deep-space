@@ -270,7 +270,9 @@
   .ss-lan summary { cursor: pointer; color: var(--accent); }
   .ss-lan input { color: var(--ink, #eef7ff); background: #091625; border: 1px solid var(--line);
     border-radius: 4px; padding: 5px 8px; max-width: 100%; }
-  #ss-lan-status { display: block; padding-top: 5px; }
+  #ss-lan-status, #ss-updates-status { display: block; padding-top: 5px; }
+  #ss-updates-auto { vertical-align: middle; padding: 0; }
+  #ss-updates .ss-actions { margin-top: 5px; }
   #starmap-crew { color: #72e7ed; margin: 5px 0; font: 11px ui-monospace, monospace; }
   #starmap-crew button { margin-inline-start: 6px; }
   #exp-panel { position: fixed; inset: auto 12px 106px auto; z-index: 6;
@@ -325,6 +327,7 @@
     .pause-key-list { grid-template-columns: 1fr; }
   }
 </style>
+<link rel="stylesheet" href="app://bundle/src/renderer/settings/firstOfficerTutorial.css">
 <script type="importmap">
 {
   "imports": {
@@ -441,6 +444,15 @@
         </div>
         <output id="ss-lan-status" aria-live="polite">选同一场景，开房或加入后正常选船出发。</output>
       </details>
+      <details class="ss-lan" id="ss-updates" hidden>
+        <summary>游戏更新</summary>
+        <label><input id="ss-updates-auto" type="checkbox"> 启动时自动检查</label>
+        <div class="ss-actions">
+          <button id="ss-updates-check" type="button">检查更新</button>
+          <button id="ss-updates-open" type="button" hidden>打开发布页</button>
+        </div>
+        <output id="ss-updates-status" aria-live="polite"></output>
+      </details>
       <div class="ss-hint" id="ss-hint">读取 ships/ 飞船文件夹…</div>
     </div>
   </div>
@@ -451,6 +463,8 @@
     <button id="exp-course" type="button">设置航线</button>
     <button id="exp-action" type="button">开始扫描</button>
     <output id="exp-feedback" aria-live="polite"></output>
+    <button id="exp-repair" type="button" disabled>免费维修并补满护盾</button>
+    <small id="exp-repair-status" role="status"></small>
   </details>
 
   <!-- 右上角星图 -->
@@ -487,6 +501,19 @@
     <div id="starmap-crew" hidden></div>
     <div id="starmap-status">未选择目标</div>
   </div>
+  <aside id="first-officer-briefing" aria-labelledby="tutorial-title" hidden>
+    <header><strong>舰桥通讯 · 大副</strong><small data-tut-progress></small></header>
+    <div aria-live="polite">
+      <h2 id="tutorial-title" data-tut-title></h2>
+      <p data-tut-line></p>
+    </div>
+    <div class="tutorial-actions">
+      <button type="button" data-tut-prev hidden>上一步</button>
+      <button type="button" data-tut-map hidden>打开星图</button>
+      <button type="button" data-tut-next>开始引导</button>
+      <button type="button" data-tut-skip>跳过</button>
+    </div>
+  </aside>
   <dialog id="pause-menu" aria-labelledby="pause-title">
     <header class="pause-header">
       <div><p>STAR TREK · DEEP SPACE</p><h1 id="pause-title">已暂停</h1></div>
@@ -495,6 +522,7 @@
     <section data-view="home" class="pause-home">
       <button type="button" data-resume class="pause-primary">继续游戏</button>
       <button type="button" data-settings>设置</button>
+      <button type="button" data-tutorial hidden>大副 · 新手教程</button>
       <small><kbd>Esc</kbd> 返回游戏</small>
     </section>
     <section data-view="settings" class="pause-settings" hidden>

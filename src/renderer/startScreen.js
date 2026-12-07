@@ -2,6 +2,7 @@
 import { normalizeShipDef, mergeShipInstance } from '../shared/ship/shipConfig.js';
 import { placementOf, defaultOrbitKm, nearestBodyKeyHelio } from '../shared/scenario/scenario.js';
 import { SOLAR_BY_KEY } from '../shared/solar/solarBodies.js';
+import { mountReleaseUpdatePanel } from './settings/releaseUpdatePanel.js';
 
 const FACTION_LABEL = { federation: '星际联邦', klingon: '克林贡帝国', romulan: '罗穆兰星际帝国' };
 const planetName = (key) => SOLAR_BY_KEY[key]?.name?.split(' ')[0] ?? String(key ?? '地球');
@@ -452,5 +453,6 @@ export function presentStartScreen(defs, { auto = null, onExploration = null } =
     }
     render();
     root.style.display = '';
+    void mountReleaseUpdatePanel().catch(() => {});
   });
 }

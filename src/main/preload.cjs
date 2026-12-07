@@ -2,6 +2,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('shipAPI', {
+  updateSettings: () => ipcRenderer.invoke('updates:settings'),
+  updateEnable: auto => ipcRenderer.invoke('updates:enable', auto),
+  updateCheck: mode => ipcRenderer.invoke('updates:check', mode),
+  updateOpenRelease: () => ipcRenderer.invoke('updates:open-release'),
   explorationOpen: () => ipcRenderer.invoke('exploration:open'),
   explorationCommand: (action, p) => ipcRenderer.invoke('exploration:command', action, p),
   lanConfigure: options => ipcRenderer.invoke('lan:configure', options),

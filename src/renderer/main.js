@@ -1,3 +1,4 @@
+import { mountFederationService } from './federationService.js';
 import { planetSurveyRange, siteInRange } from '../shared/exploration/generator.js';
 import { inScienceRange } from '../shared/exploration/scienceRange.js';
 import { createLanPeers, flightPhase } from './lanPeers.js';
@@ -26,6 +27,7 @@ import { WarpFx } from './effects/warpFx.js';
 import { ShipAudio } from './audio/shipAudio.js';
 import { DEFAULT_BINDINGS, GamePreferences, eventKey, keyLabel } from './settings/preferences.js';
 import { PauseMenu } from './settings/pauseMenu.js';
+import { FirstOfficerTutorial, shouldOfferTutorial } from './settings/firstOfficerTutorial.js';
 import { Autopilot } from './autopilot.js';
 import { loadShipCatalog, presentStartScreen } from './startScreen.js';
 import { CombatSystem } from './combat/CombatSystem.js';
@@ -2361,6 +2363,14 @@ function clearHeldControls() {
   dragging = false;
   pressAt = null;
 }
+const tutorial = new FirstOfficerTutorial({
+  panel: document.getElementById('first-officer-briefing'),
+  preferences,
+  storage: preferenceStorage,
+  openMap: () => {
+    if (smPanel.classList.contains('hidden')) document.getElementById('starmap-btn').click();
+  },
+});
 const pauseMenu = new PauseMenu({
   dialog: document.getElementById('pause-menu'),
   canPause: () => planetReady && !NO_INPUT,
@@ -2371,8 +2381,10 @@ const pauseMenu = new PauseMenu({
     acc = 0;
     last = performance.now();
     shipAudio.setPaused(value);
+    if (!value) tutorial.refresh();
   },
   onVolume: (volumes) => shipAudio.setVolumes(volumes),
+  onTutorial: () => { if (!lanPeers) tutorial.reopen(); },
 });
 window.addEventListener('keydown', (e) => {
   if (NO_INPUT) return;
@@ -2510,7 +2522,7 @@ window.addEventListener('blur', clearHeldControls);
 
 // 左键拖动 = 环绕相机（不影响飞船）；滚轮 = 调距
 // 星图 / HUD 面板上的鼠标操作不传给 3D 相机（拖动星图时飞船视角保持不动）
-const isUiEvent = (e) => !!(e.target && e.target.closest && e.target.closest('#exp-panel, #starmap, #ops-menu, #ops-col, #start-screen, #pause-menu'));
+const isUiEvent = (e) => !!(e.target && e.target.closest && e.target.closest('#exp-panel, #starmap, #ops-menu, #ops-col, #start-screen, #pause-menu, #first-officer-briefing'));
 let dragging = false;
 let pressAt = null;
 let sawPressed = false;
@@ -2720,7 +2732,7 @@ function setText(node, text) {
   node._t = text;
   node.textContent = text;
 }
-let exploration = null, explorationBusy = false;
+let exploration = null, explorationBusy = false, renderFederationService = null;
 const solBodies=env.bodies, solPrimary=env.primary, solFleet=[];
 let neighborVisuals=null;
 const otherRegion=()=>!!exploration && exploration.region!=='sol';
@@ -2839,6 +2851,13 @@ function startSciencePanel() {
   document.getElementById('exp-panel').hidden = false;
   const feedback = document.getElementById('exp-feedback');
   const actionUnavailable = () => document.getElementById('exp-action').disabled;
+  renderFederationService = mountFederationService({
+    button: document.getElementById('exp-repair'),
+    feedback: document.getElementById('exp-repair-status'),
+    context: () => ({ exploration, online: !!lanPeers, docking, combat,
+      blocked: paused || explorationBusy || env.warpActive || warpPending }),
+  });
+  renderFederationService();
   document.getElementById('exp-course').addEventListener('click', () => {
     if (paused || explorationBusy || docking.busy || env.warpActive || warpPending) return;
     const {target,command,finished} = scienceObjective();
@@ -2873,7 +2892,10 @@ function startSciencePanel() {
 }
 
 function updateHud() {
-  if (hudTick % 15 === 0) renderScience();
+  if (hudTick % 15 === 0) {
+    renderScience();
+    renderFederationService?.();
+  }
   const rcsOn = env.rcsInput && env.rcsInput[0] !== 0;
   setText(el.throttle, rcsOn
     ? 'RCS 平移'
@@ -3311,6 +3333,9 @@ async function boot() {
   buildStarMap();
   if (location.search.includes('starmap')) { smPanel.classList.remove('hidden'); smResize(); }
   window.shipAPI?.focusWindow?.();
+  const tutorialEligible = shouldOfferTutorial({ interactive: !NO_INPUT, online: !!lanPeers, autoShip });
+  document.querySelector('#pause-menu [data-tutorial]').hidden = !tutorialEligible;
+  if (tutorialEligible) tutorial.offer();
 
   console.log('SHIP_READY ' + JSON.stringify({
     backend: backendName,

@@ -543,6 +543,13 @@ export class CombatSystem {
     this._refreshHud();
   }
 
+  /** Called only after the local Federation service accepts an explicit request. */
+  restoreAtSpacedock() {
+    Object.assign(this.playerHealth, this.playerMaxHealth);
+    this.playerShield.shell.visible = this.playerHealth.shield > 0;
+    this._refreshHud();
+  }
+
   /** 先扣护盾，护盾破后扣舰体（绝对值 HP）；护盾归零播盾破音，舰体归零触发爆炸 */
   _damage(target, shieldDmg, hullDmg) {
     const h = this.aiHealth.get(target);

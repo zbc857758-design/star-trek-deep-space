@@ -135,7 +135,7 @@ test('neighbor frame gates, local scan, restart and one upload keyed to stable p
   assert.deepEqual(reload.open().checkpoint,sys.arrival);
   assert.throws(()=>reload.execute('upload-neighbor',inRange('earth')),/中继/);
   assert.deepEqual(reload.execute('jump-home',sys.returnGate.orbitPos_m).checkpoint,sys.homeArrival);
-  assert.throws(()=>reload.execute('upload-neighbor',p),/中继/);
+  assert.throws(()=>reload.execute('upload-neighbor',sys.homeArrival),/中继/);
   assert.deepEqual(reload.execute('upload-neighbor',inRange('earth')).fieldwork,{id:sys.planet.id,uploaded:true});
   for(let i=0;i<100;i++) assert.equal(createExplorationStore(root).execute('upload-neighbor',inRange('earth')).lifetime,36);
   assert.equal(fs.readFileSync(path.join(root,'ships','index.json'),'utf8'),'free-mode-bytes');

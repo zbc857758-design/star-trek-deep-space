@@ -1,0 +1,27 @@
+#first-officer-briefing {
+  position: fixed;
+  z-index: 7;
+  left: max(.85rem, env(safe-area-inset-left));
+  bottom: 9rem;
+  width: min(22rem, calc(100vw - 2rem));
+  box-sizing: border-box;
+  display: grid;
+  gap: .48rem;
+  padding: .85rem 1rem;
+  color: #def4ff;
+  background: #0a1d2aee;
+  border: 1px solid #577f95;
+  border-left: 3px solid #87d8e8;
+  box-shadow: 0 12px 40px #0008;
+  font: 13px/1.5 system-ui, sans-serif;
+}
+#first-officer-briefing[hidden], #first-officer-briefing [hidden] { display: none; }
+#first-officer-briefing header, .tutorial-actions { display: flex; flex-wrap: wrap; gap: .45rem; align-items: baseline; }
+#first-officer-briefing header { justify-content: space-between; color: #a3e2f0; }
+#first-officer-briefing :is(h2,p) { margin: 0; }
+#first-officer-briefing h2 { font-size: 1rem; }
+#first-officer-briefing button { cursor: pointer; padding: .4em .65em; font: inherit; }
+#first-officer-briefing button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media (max-height: 650px) {
+  #first-officer-briefing { bottom: 5.8rem; }
+}

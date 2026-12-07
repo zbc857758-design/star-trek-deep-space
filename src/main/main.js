@@ -10,7 +10,8 @@ import { once } from 'node:events';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { normalizeShipDef, mergeShipInstance } from '../shared/ship/shipConfig.js';
 import { portableDataPath, preparePortableData } from './portablePaths.js';
-import { createWorldStore } from './worldStorage.js';
+import { createWorldStore, replaceJson } from './worldStorage.js';
+import { createReleaseUpdateChecker } from './releaseUpdates.js';
 
 const cliOption = key => process.argv.find(a=>a.startsWith('--'+key+'='))?.slice(key.length+3);
 let lanSession = null;
@@ -87,6 +88,37 @@ try {
   app.exit(1);
   process.exit(1);
 }
+const updatePreference = path.join(app.getPath('userData'), 'updates.json');
+const releaseUpdates = createReleaseUpdateChecker({
+  platform:app.isPackaged ? process.platform : null, arch:process.arch,
+  version:app.getVersion(), portable:!!PORTABLE_DATA,
+  readPreference:() => JSON.parse(fs.readFileSync(updatePreference,'utf8')).auto,
+  writePreference:auto => replaceJson(updatePreference,{auto}),
+});
+ipcMain.handle('updates:settings', e => fromFlight(e) ? releaseUpdates.settings() : {supported:false});
+ipcMain.handle('updates:enable', (e,auto) => fromFlight(e) && releaseUpdates.enable(auto));
+ipcMain.handle('updates:check', (e,mode) => fromFlight(e)
+  ? releaseUpdates.check(mode) : {status:'unsupported'});
+ipcMain.handle('updates:open-release', e => {
+  if (!fromFlight(e)) return false;
+  const win=BrowserWindow.fromWebContents(e.sender);
+  if (!win) return false;
+  return releaseUpdates.confirmAndOpen({
+    confirm: async version => {
+      const answer=await dialog.showMessageBox(win,{
+        type:'info', title:'游戏更新', message:`在浏览器打开 v${version} 发布页？`,
+        detail:PORTABLE_DATA
+          ? '游戏不会下载安装。便携版请先备份 PortableData，把新版解压到新目录，不要覆盖现有存档。'
+          : '游戏不会下载安装。请只在仓库的发布页下载，并在运行安装程序前核验其发布者。',
+        buttons:['取消','打开发布页'], cancelId:0, defaultId:0, noLink:true,
+      });
+      return answer.response===1;
+    },
+    open: url => shell.openExternal(url),
+    stillAllowed: () => !win.isDestroyed() && fromFlight(e),
+  });
+});
+
 const activeExplorationWindows = new Set();
 const explorationStore = createExplorationStore(app.getPath('userData'));
 ipcMain.handle('exploration:open', e => {

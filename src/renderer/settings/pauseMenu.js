@@ -1,7 +1,7 @@
 import { ACTIONS, eventKey, keyLabel } from './preferences.js';
 
 export class PauseMenu {
-  constructor({ dialog, canPause, preferences, onPause, onVolume }) {
+  constructor({ dialog, canPause, preferences, onPause, onVolume, onTutorial }) {
     this.dialog = dialog;
     this.canPause = canPause;
     this.preferences = preferences;
@@ -41,6 +41,10 @@ export class PauseMenu {
       });
     }
     this.resumeButton.addEventListener('click', () => dialog.close());
+    dialog.querySelector('[data-tutorial]')?.addEventListener('click', () => {
+      dialog.close();
+      onTutorial?.();
+    });
     this.settingsButton.addEventListener('click', () => this.showSettings(true));
     this.backButton.addEventListener('click', () => this.showSettings(false));
     dialog.querySelector('[data-reset]').addEventListener('click', () => {
