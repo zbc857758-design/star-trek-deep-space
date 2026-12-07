@@ -142,3 +142,32 @@ test('共用同一 GLB 的改尺寸船体不能借用原版的机库认证', () 
   station.dead=true;
   assert.equal(docking.portOptions(station.id).length,4);
 });
+
+test('time acceleration is constrained before the guide engages and during exit', () => {
+  const {station,docking,tick} = setup({moving:true,fromBack:true});
+  assert.equal(docking.limitTimeScale(100000),100000);
+  assert.ok(docking.start(station.id,HANGAR.index));
+  assert.equal(docking.guide,null);
+  assert.equal(docking.limitTimeScale(100000),1);
+  assert.equal(docking.limitTimeScale(0.1),0.1);
+  for (let i=0;i<4200 && !docking.guide;i++) tick();
+  assert.ok(docking.guide);
+  for (let i=0;i<3000 && !docking.isDocked;i++) tick();
+  assert.ok(docking.isDocked);
+  assert.ok(docking.undock());
+  assert.equal(docking.limitTimeScale(100000),1);
+});
+
+test('hangar guide stays still on a render frame with no physics ticks', () => {
+  const {station,env,docking} = setup();
+  assert.ok(docking.restoreScenarioDock({targetId:station.id,port:HANGAR.index}));
+  assert.ok(docking.undock());
+  const start = env.p.slice();
+  const s = docking.guide.s;
+  docking.syncGuide(0);
+  assert.deepEqual(env.p,start);
+  assert.equal(docking.guide.s,s);
+  docking.syncGuide(1/600);
+  assert.ok(docking.guide.s > s);
+  assert.ok(docking.guide.s - s <= HANGAR.speed / 600 + 1e-9);
+});

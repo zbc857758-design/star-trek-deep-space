@@ -2048,7 +2048,7 @@ function fmtTimeScale(v) {
   return (v < 1 ? v.toFixed(1) : v.toLocaleString('en-US')) + '×';
 }
 function setTimeScale(v) {
-  timeAccel = Math.max(0.1, Math.min(100000, Number(v) || 1));
+  timeAccel = docking.limitTimeScale(Math.max(0.1, Math.min(100000, Number(v) || 1)));
   el.time.textContent = fmtTimeScale(timeAccel);
   opsMenu?.render();
 }
@@ -2625,9 +2625,14 @@ function frame(now) {
       s.collisionPrevVel = s.vel.slice();
     }
   }
+  // Keep the displayed selection at the constrained rate. Do not silently
+  // restore an extreme multiplier when the shuttle clears the hangar.
+  const simScale = docking.limitTimeScale(timeAccel);
+  if (simScale !== timeAccel) setTimeScale(simScale);
+  const simStart = env.time;
   let steps = 0;
   while (acc >= DT && steps < 8) {
-    env.advance(DT, docking.guide ? Math.min(timeAccel, 1) : timeAccel,
+    env.advance(DT, simScale,
       docking.guide ? { rcs: [0, 0, 0] } : { pitchDir, rollDir, yawDir, rcs: env.rcsInput });
     acc -= DT;
     steps++;
@@ -2637,7 +2642,7 @@ function frame(now) {
   // AI 世界位姿 → 曲速伴飞跟随 → 停靠跟随（玩家）→ 停靠链（AI）→ 相机
   updateAiPoses(env.time);
   autopilot.postUpdate();
-  docking.syncGuide(raw);
+  docking.syncGuide(env.time - simStart);
   docking.syncDocked();
   resolveDockedPoses();
   resolvePlayerHull(hullStart);

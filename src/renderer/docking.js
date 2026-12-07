@@ -180,6 +180,13 @@ export class DockingSystem {
   }
   get busy() { return this.mode !== 'idle'; }
 
+  limitTimeScale(requested) {
+    // Limit the whole hangar approach, before the ship reaches the surveyed
+    // tube. With accelerated orbital motion the staging controller overshoots.
+    return this.guide || (this.isApproaching && this.ap?.hangar)
+      ? Math.min(requested, 1) : requested;
+  }
+
   canGuide(target) {
     return hangarAvailable(target, this.getPlayerDef(), this.getPlayerCertified?.());
   }
@@ -407,7 +414,7 @@ export class DockingSystem {
     this.targetId = targetId;
     this.portIndex = idx;
     // 航点不再存世界坐标：目标移动/公转时每帧根据当前对接口位姿重新计算
-    this.ap = { stagingDist, detourSide, exterior,
+    this.ap = { stagingDist, detourSide, exterior, hangar: pose.guided,
       detourAlong: along, leg: 0, t: 0, fast: movingTarget };
     this.env.autoVel = [0, 0, 0];
     this.env.setImpulse(false, 0);
