@@ -441,6 +441,17 @@ export class DockingSystem {
     return true;
   }
 
+  /** Check third-party hulls on an instantaneous berth move. */
+  findBerthBlocker(start, end, quat, proxies, movingId, berthId) {
+    return this.getEntities().find((other) => {
+      if (other.id === berthId || other.id === movingId || other.dead
+        || (movingId != null && other.dockedTo?.targetId === movingId)) return false;
+      // Freeze the obstruction at its current pose; this is not a physics interval.
+      return sweepHull(start, end, quat, proxies, { ...other, collisionPrev: other.pos })
+        || hullOverlaps(end, quat, proxies, other);
+    });
+  }
+
   undock() {
     if (!this.isDocked) return false;
     const t = this.entityById(this.docked.targetId);
@@ -451,13 +462,22 @@ export class DockingSystem {
       this.onBanner?.('正在退出内机库');
       return true;
     }
+    const release = pose?.pos.clone().addScaledVector(pose.portDir, 60);
+    if (release) {
+      const proxies = this.getPlayerProxies?.() ?? this.env.colliders ?? this.getPlayerDef()?.colliders;
+      const blocker = this.findBerthBlocker(this.env.p, release.toArray(), pose.quat, proxies, this.playerId(), t.id);
+      if (blocker) {
+        this.onBanner?.(`离泊路线被阻挡 · ${blocker.short ?? blocker.name ?? blocker.id} · 保持停靠`);
+        return false;
+      }
+    }
     // 解除对接 = 平移让开 60 m，但速度仍与母船/空间站完全同步（不额外加减速）
     this.env.autoVel = null;
     this.env.impulseActive = false;
     this.env.impulseBraking = false;
     this.env.orbitHold = null;
-    if (pose && t) {
-      const p = pose.pos.clone().addScaledVector(pose.portDir, 60);
+    if (release && t) {
+      const p = release;
       this.env.p = [p.x, p.y, p.z];
       this.env.v = [t.vel[0], t.vel[1], t.vel[2]];
       this.controller.position.set(p.x, p.y, p.z);
@@ -644,16 +664,8 @@ export class DockingSystem {
       // This snap happens before the frame's hull sweep and a docked craft
       // is excluded from that sweep. Check third-party hulls before latching.
       const end = pose.pos.toArray();
-      const playerId = this.playerId();
       const proxies = this.getPlayerProxies?.() ?? this.env.colliders ?? def?.colliders;
-      const blocker = this.getEntities().find((other) => {
-        if (other.id === t.id || other.id === playerId || other.dead
-          || other.dockedTo?.targetId === playerId) return false;
-        // This is an instantaneous move: use the same current obstruction
-        // position at both ends, not its previous simulation position.
-        return sweepHull(this.env.p, end, pose.quat, proxies, { ...other, collisionPrev: other.pos })
-          || hullOverlaps(end, pose.quat, proxies, other);
-      });
+      const blocker = this.findBerthBlocker(this.env.p, end, pose.quat, proxies, this.playerId(), t.id);
       if (blocker) {
         this.cancelApproach(`泊位被阻挡 · ${blocker.short ?? blocker.name ?? blocker.id} · 已恢复手动控制`);
         return;

@@ -251,3 +251,26 @@ test('即使不平移，外泊位已有舰体重叠也不吸合', () => {
   assert.equal(docking.isApproaching,false);
   assert.deepEqual(env.p,pose.pos.toArray());
 });
+
+test('外泊位解除对接时，前方有舰体就保持停靠', () => {
+  const others = [];
+  const {station,env,docking} = setup({others});
+  const banners = [];
+  docking.onBanner = (message) => banners.push(message);
+  assert.ok(docking.restoreScenarioDock({targetId:station.id,port:0}));
+  const pose = dockingPose(station,0,danube,null,env.colliders,true);
+  const start = env.p.slice();
+  const end = pose.pos.clone().addScaledVector(pose.portDir,60).toArray();
+  const blocker = {id:'shuttle-on-exit',pos:pose.pos.clone().addScaledVector(pose.portDir,30).toArray(),
+    quat:pose.quat.clone(),def:{colliders:[{type:'obb',center:[0,0,0],halfExtents:[1,2,1]}]}};
+  others.push(blocker);
+  assert.ok(sweepHull(start,end,pose.quat,env.colliders,blocker));
+  assert.equal(docking.undock(), false);
+  assert.equal(docking.isDocked,true);
+  assert.deepEqual(env.p,start);
+  assert.match(banners.at(-1), /shuttle-on-exit/);
+  others.length = 0;
+  assert.ok(docking.undock());
+  assert.equal(docking.isDocked,false);
+  assert.deepEqual(env.p,end);
+});
