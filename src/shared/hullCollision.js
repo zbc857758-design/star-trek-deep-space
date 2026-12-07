@@ -105,6 +105,19 @@ export function sweepHull(start, end, quat, colliders, target, sourceRadius = hu
   return first;
 }
 
+/** Test a fixed proposed pose, including cases with no translation. */
+export function hullOverlaps(position, quat, colliders, target) {
+  const proxies = target.metrics?.collisionProxies ?? target.def?.colliders;
+  if (!colliders?.length || !proxies?.length) return false;
+  const inv = target.quat.clone().invert();
+  const local = new Vector3(...position).sub(new Vector3(...target.pos)).applyQuaternion(inv).toArray();
+  const hull = projectHull(colliders, inv.multiply(quat));
+  return proxies.some((proxy) => {
+    const box = expandedBox(proxy, hull);
+    return local.every((x, i) => x >= box.min[i] && x <= box.max[i]);
+  });
+}
+
 /** Move a nominal berth to the exterior of every intersected proxy along the port normal. */
 export function exteriorBerthOffset(localPos, localDir, relativeQuat, shipProxies, stationProxies) {
   const hull = projectHull(shipProxies, relativeQuat);

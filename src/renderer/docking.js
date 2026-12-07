@@ -1,7 +1,7 @@
 // 对接系统：5000 m 球形探测 + 船头朝前的平滑接近 + 贴靠后把飞船锁定在目标对接口上。
 // 只接管 env.autoVel 与 controller 姿态；不改变飞行物理本身。
 import { Vector3, Quaternion, Matrix4 } from 'three';
-import { exteriorBerthOffset } from '../shared/hullCollision.js';
+import { exteriorBerthOffset, hullOverlaps, sweepHull } from '../shared/hullCollision.js';
 import { berthCenter, classOf, HANGAR, hangarAvailable, hangarStationAvailable } from '../shared/spacedockCorridor.js';
 
 const DETECT_R_m = 5000;
@@ -425,7 +425,7 @@ export class DockingSystem {
     return true;
   }
 
-  cancelApproach() {
+  cancelApproach(message = '已中止对接') {
     if (this.mode !== 'approach') return false;
     if (this.guide) {
       this.guide.out = true;
@@ -437,7 +437,7 @@ export class DockingSystem {
     this.ap = null;
     this.targetId = null;
     this.dockMyPortIndex = null;
-    this.onBanner?.('已中止对接');
+    this.onBanner?.(message);
     return true;
   }
 
@@ -641,7 +641,24 @@ export class DockingSystem {
       && noseDot > Math.cos(10 * Math.PI / 180)
       && upDot > Math.cos(18 * Math.PI / 180)
       && dv < (fast ? 100 : 30)) {
-      this.env.p = [pose.pos.x, pose.pos.y, pose.pos.z];
+      // This snap happens before the frame's hull sweep and a docked craft
+      // is excluded from that sweep. Check third-party hulls before latching.
+      const end = pose.pos.toArray();
+      const playerId = this.playerId();
+      const proxies = this.getPlayerProxies?.() ?? this.env.colliders ?? def?.colliders;
+      const blocker = this.getEntities().find((other) => {
+        if (other.id === t.id || other.id === playerId || other.dead
+          || other.dockedTo?.targetId === playerId) return false;
+        // This is an instantaneous move: use the same current obstruction
+        // position at both ends, not its previous simulation position.
+        return sweepHull(this.env.p, end, pose.quat, proxies, { ...other, collisionPrev: other.pos })
+          || hullOverlaps(end, pose.quat, proxies, other);
+      });
+      if (blocker) {
+        this.cancelApproach(`泊位被阻挡 · ${blocker.short ?? blocker.name ?? blocker.id} · 已恢复手动控制`);
+        return;
+      }
+      this.env.p = end;
       this.env.v = [tvel[0], tvel[1], tvel[2]];
       this.controller.setAttitude(pose.forward, pose.up, 0);
       this.controller.position.set(pose.pos.x, pose.pos.y, pose.pos.z);

@@ -13,14 +13,14 @@ import { dockingPose, DockingSystem } from '../src/renderer/docking.js';
 const load = (id) => JSON.parse(readFileSync(new URL(`../ships/${id}/ship.json`, import.meta.url), 'utf8'));
 const danube = load('danube'), spacedock = load('earth-space-dock');
 
-function setup({ moving = false, stationCertified = true, playerCertified = true, fromBack = false, jitter = false } = {}) {
+function setup({ moving = false, stationCertified = true, playerCertified = true, fromBack = false, jitter = false, others = [] } = {}) {
   const station = { id: spacedock.id, def: spacedock, pos: [1e9,0,0], quat: new Quaternion(),
     vel: [0,0,moving ? 7600 : 0], metrics: { corridorCertified: stationCertified } };
   const ctrl = new FlightController(CONFIG);
   const env = new PlanetFlight(ctrl, CONFIG);
   env.applyColliders(danube.colliders);
   const docking = new DockingSystem({ env, controller: ctrl, getPlayerDef: () => danube,
-    getPlayerProxies: () => env.colliders, getPlayerCertified: () => playerCertified, getEntities: () => [station] });
+    getPlayerProxies: () => env.colliders, getPlayerCertified: () => playerCertified, getEntities: () => [station, ...others] });
   const pose = dockingPose(station, HANGAR.index, danube, null, danube.colliders, playerCertified);
   if (pose) {
     env.p = (fromBack
@@ -202,4 +202,52 @@ test('irregular render frames and zero-step frames still permit a moving-station
   assert.ok(docking.undock());
   for (let i=0;i<7600 && docking.guide;i++) tick();
   assert.equal(docking.mode,'idle');
+});
+
+test('外泊位最后吸合不会穿过挡在泊位前的第三方舰体', () => {
+  const others = [];
+  const {station,env,ctrl,docking} = setup({others});
+  const banners = [];
+  docking.onBanner = (message) => banners.push(message);
+  assert.equal(docking.start(station.id,0),true);
+  const pose = dockingPose(station,0,danube,null,env.colliders,true);
+  const start = pose.pos.clone().addScaledVector(pose.portDir,4).toArray();
+  env.p = start.slice();
+  ctrl.position.set(...start);
+  ctrl.setAttitude(pose.forward,pose.up,0);
+  docking.ap.leg = 100; // already aligned after completing the staging path
+  const blocker = {id:'passing-shuttle', pos:pose.pos.clone().addScaledVector(pose.forward,10).toArray(),
+    quat:pose.quat.clone(), def:{colliders:[{type:'obb',center:[0,0,0],halfExtents:[1,1,0.25]}]}};
+  others.push(blocker);
+  assert.equal(sweepHull(start,start,pose.quat,env.colliders,blocker),null);
+  assert.ok(sweepHull(start,pose.pos.toArray(),pose.quat,env.colliders,blocker));
+  docking.updateApproach(0.05);
+  assert.equal(docking.isDocked,false);
+  assert.equal(docking.isApproaching,false);
+  assert.deepEqual(env.p,start);
+  assert.equal(env.autoVel,null);
+  assert.match(banners.at(-1), /泊位被阻挡.*passing-shuttle/);
+  others.length = 0;
+  assert.ok(docking.start(station.id,0));
+  docking.ap.leg = 100;
+  docking.updateApproach(0.05);
+  assert.equal(docking.isDocked,true);
+  assert.ok(pose.pos.distanceTo(new Vector3(...env.p)) < 0.001);
+});
+
+test('即使不平移，外泊位已有舰体重叠也不吸合', () => {
+  const others = [];
+  const {station,env,ctrl,docking} = setup({others});
+  assert.ok(docking.start(station.id,0));
+  const pose = dockingPose(station,0,danube,null,env.colliders,true);
+  env.p = pose.pos.toArray();
+  ctrl.position.copy(pose.pos);
+  ctrl.setAttitude(pose.forward,pose.up,0);
+  docking.ap.leg = 100;
+  others.push({id:'blocked-berth',pos:env.p.slice(),quat:pose.quat.clone(),
+    def:{colliders:[{type:'obb',center:[0,0,0],halfExtents:[1,1,1]}]}});
+  docking.updateApproach(0.05);
+  assert.equal(docking.isDocked,false);
+  assert.equal(docking.isApproaching,false);
+  assert.deepEqual(env.p,pose.pos.toArray());
 });
