@@ -76,3 +76,18 @@ export function collidersOverflowMeters(colliders, halfExtentsLocal) {
   }
   return over;
 }
+
+/** Distance from the ship origin to its lowest collider along a unit local up. */
+export function colliderDownExtent(colliders, { x, y, z }) {
+  const dot = (p) => x * p[0] + y * p[1] + z * p[2];
+  let low = 0;
+  for (const c of colliders) {
+    if (c.type === 'obb') {
+      const h = c.halfExtents;
+      low = Math.min(low, dot(c.center) - (Math.abs(x) * h[0] + Math.abs(y) * h[1] + Math.abs(z) * h[2]));
+    } else {
+      low = Math.min(low, dot(c.a) - c.radius, dot(c.b) - c.radius);
+    }
+  }
+  return -low;
+}

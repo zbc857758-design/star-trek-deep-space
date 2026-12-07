@@ -14,12 +14,12 @@
 //   5. 熄火（档位 0 = 熄火滑行，保留惯性）：
 //        h < 50 km → g(h) 数值积分；h ≥ 50 km → Kepler 解析推进（两体无摄动），
 //        交接处 |Δv| < 1 m/s。
-//   6. 地面：5 个碰撞代理的联合 AABB 最低点不得穿地。
+//   6. 地面：以当前姿态下碰撞代理的最低支撑点限制地面高度。
 //
 // 说明：阶段 1 的硬规则"velocity = forward × throttleSpeed"在 FlightController
 // （纯逻辑层）保持不变；本层在其之上叠加真实外力（重力/阻力），总世界速度不再
 // 严格沿船头，这是刻意的真实感升级。
-import { Vector3 } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import { CONFIG, warpSpeed } from '../config.js';
 import {
   R_PLANET, PAD, START_ALTITUDE_m, PROFILE, PLANET_KEY,
@@ -30,7 +30,8 @@ import {
   altitudeOf, gravityAt, integrateGravity, keplerPropagate, keplerHandoff,
   mag, normalize as n3, scale, add, dot, sub, cross,
 } from './orbit.js';
-import { collidersLocalAABB } from '../colliders.js';
+import { colliderDownExtent, collidersLocalAABB } from '../colliders.js';
+import { maxTerrainHeight, sweepSurface } from './surfaceSweep.js';
 import { selectChunks } from './lod.js';
 
 const UP = new Vector3(0, 1, 0);
@@ -80,7 +81,10 @@ export class PlanetFlight {
     this.autoVel = null;
     // 圆轨道运动学保持（自动驾驶进入轨道后）
     this.orbitHold = null;
-    this.restHeight = -collidersLocalAABB(config.ship.colliders).min[1]; // 中心到最低点（米）
+    this.defaultColliders = config.ship.colliders ?? [];
+    this._localUp = new Vector3();
+    this._invAttitude = new Quaternion();
+    this.applyColliders(this.defaultColliders);
 
     // 多天体：所有星球同时存在，p 是"星系世界坐标"（地球中心 = 原点）
     this.bodies = Object.keys(PROFILES).map((key) => {
@@ -112,6 +116,12 @@ export class PlanetFlight {
   /** 表面半径（含地形） */
   surfaceRadiusOf(body, dir) {
     return body.R + terrainHeight(dir[0], dir[1], dir[2], body.profile, body.R);
+  }
+
+  groundExtent(up) {
+    this._invAttitude.copy(this.controller.quaternion).invert();
+    this._localUp.set(...up).applyQuaternion(this._invAttitude);
+    return colliderDownExtent(this.colliders, this._localUp);
   }
 
   get up() { const { body } = this.nearestBody(); return n3(sub(this.p, body.center)); }
@@ -178,6 +188,7 @@ export class PlanetFlight {
     const upArr = this.up;
     const upVec = new Vector3(...upArr);
     const hStart = this.altitude;
+    const start = this.p;
 
     // 1. 姿态（按住生效、松开立即停止、无自动回正）；位置由本类积分
     this.controller.update(dt, {
@@ -212,29 +223,25 @@ export class PlanetFlight {
 
     const wasKepler = this.inKepler;
 
-    if (this.warpActive) {
+    const wasWarping = this.warpActive;
+    if (wasWarping) {
       // 曲速：速度严格沿船头，直接位移（无惯性、不受重力/阻力影响）。
       // 但必须防"穿透"：一步位移可能跨过整个星球体，所以这里做线段-球体求交，
       // 命中地表就落回地面并自动退出曲速（否则会出现"飞到星球下面"）。
       const ws = Math.min(warpSpeed(this.warpFactor), this.warpSpeedLimit);
       this.warpSpeedNow = ws;
-      const prevR = near.dist;
-      this.p = add(this.p, scale(fwd, ws * dt));
-      const near2 = this.nearestBody();
-      const upW = n3(sub(this.p, near2.body.center));
-      const surfR = this.surfaceRadiusOf(near2.body, upW);
-      if (near2.dist <= surfR + this.restHeight && prevR > surfR) {
-        // 撞地：放到地表、清空速度、退出曲速
-        this.p = add(scale(upW, surfR + this.restHeight), near2.body.center);
+      const end = add(start, scale(fwd, ws * dt));
+      const hit = sweepSurface(start, end, this.bodies, this.colliderRadius, (up) => this.groundExtent(up));
+      this.p = hit?.position ?? end;
+      if (hit) {
         this.v = [0, 0, 0];
         this.warpActive = false;
         this.warpSpeedNow = 0;
-        this.mode = 'surface';
         this.landed = true;
       }
       this.thrustAccel = 0;
       this.dragAccel = 0;
-      this.vNose = ws;
+      this.vNose = this.warpActive ? ws : 0;
       this.mode = this.warpActive ? 'warp' : 'surface';
       this.inKepler = false;
     } else if (this.orbitHold) {
@@ -426,9 +433,11 @@ export class PlanetFlight {
     //      - 垂直速度不得为负；离地必须靠抬头让推力产生向上分量
     const groundBody = this.nearestBody();
     const upNow = n3(sub(this.p, groundBody.body.center));
-    const surfaceR = this.surfaceRadiusOf(groundBody.body, upNow);
     const centerR = groundBody.dist;
-    const minCenterR = surfaceR + this.restHeight;
+    const nearSurface = centerR <= groundBody.body.R + maxTerrainHeight(groundBody.body.profile) + this.colliderRadius + 1e-6;
+    const minCenterR = nearSurface
+      ? this.surfaceRadiusOf(groundBody.body, upNow) + this.groundExtent(upNow)
+      : -Infinity;
     this.groundContact = false;
     if (!this.warpActive && centerR <= minCenterR + 1e-6) {
       this.p = add(scale(upNow, minCenterR), groundBody.body.center);
@@ -440,7 +449,7 @@ export class PlanetFlight {
       const rollDec = this.cfg.physics.groundRollDecel_mps2 ?? 0;
 
       // 推力在切平面（地面）上的分量方向（含常规脉冲 O/L 推力）
-      const tSign = (thrustOn ? Math.sign(cmd) : 0) + this.thrustInput;
+      const tSign = wasWarping ? 0 : (thrustOn ? Math.sign(cmd) : 0) + this.thrustInput;
       const t = sub(fwd, scale(upNow, dot(fwd, upNow)));
       const tLen = mag(t);
       const thrustTangent = Math.abs(tSign) > 1e-9 && tLen > 1e-9;
@@ -545,9 +554,14 @@ export class PlanetFlight {
 
   /** 切换飞船时更新碰撞代理与停放高度（不同飞船可以有不同的代理体） */
   applyColliders(colliders) {
-    if (!Array.isArray(colliders) || !colliders.length) return;
-    this.cfg.ship.colliders = colliders;
-    this.restHeight = -collidersLocalAABB(colliders).min[1];
+    this.colliders = Array.isArray(colliders) && colliders.length ? colliders : this.defaultColliders;
+    if (!this.colliders.length) {
+      this.restHeight = this.colliderRadius = 0;
+      return;
+    }
+    const { min, max } = collidersLocalAABB(this.colliders);
+    this.restHeight = Math.max(0, -min[1]);
+    this.colliderRadius = Math.hypot(...min.map((v, i) => Math.max(Math.abs(v), Math.abs(max[i]))));
   }
 
   /** 进入圆轨道运动学保持 */

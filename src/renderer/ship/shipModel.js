@@ -7,7 +7,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { registerGltfCompat } from '../../shared/gltfSpecGloss.js';
 import { CONFIG } from '../../shared/config.js';
 import { detectNoseAxis, noseAxisToYaw } from '../../shared/noseDetect.js';
-import { colliderLocalAABB } from '../../shared/colliders.js';
+import { boundsProxy, hullRadius } from '../../shared/hullCollision.js';
+import { assetForCorridor } from '../../shared/spacedockCorridor.js';
 
 const SAMPLE_STRIDE = 5;
 
@@ -37,9 +38,25 @@ function samplePoints(root) {
 
 export async function loadShip(url, onProgress, def = {}, options = {}) {
   const loader = registerGltfCompat(new GLTFLoader());
-  const gltf = await loader.loadAsync(url, (e) => {
-    if (onProgress && e.total) onProgress(e.loaded / e.total);
-  });
+  const certification = assetForCorridor(def);
+  let corridorCertified = false;
+  let gltf;
+  if (certification && /^app:\/\//.test(url) && globalThis.crypto?.subtle) {
+    // Match the actual bytes before enabling the model-specific route. Reuse
+    // those bytes for loading, preserving support for normal/custom assets.
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
+    const bytes = await response.arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const hash = Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, '0')).join('');
+    corridorCertified = hash === certification.sha;
+    gltf = await loader.parseAsync(bytes, new URL('.', url).href);
+    onProgress?.(1);
+  } else {
+    gltf = await loader.loadAsync(url, (e) => {
+      if (onProgress && e.total) onProgress(e.loaded / e.total);
+    });
+  }
   const model = gltf.scene;
   model.updateMatrixWorld(true);
 
@@ -136,7 +153,7 @@ export async function loadShip(url, onProgress, def = {}, options = {}) {
   colliderGroup.name = 'colliderDebug';
   colliderGroup.visible = false;
   const colliders = Array.isArray(def.colliders) && def.colliders.length
-    ? def.colliders : CONFIG.ship.colliders;
+    ? def.colliders : boundsProxy(hullBox);
   for (const c of colliders) {
     if (c.type === 'obb') {
       const g = new Box3(
@@ -172,6 +189,9 @@ export async function loadShip(url, onProgress, def = {}, options = {}) {
     noseDetail: nose.detail,
     vertexSamples: points.length,
     colliders: colliders.length,
+    collisionProxies: colliders,
+    collisionRadius: hullRadius(colliders),
+    corridorCertified,
     halfLocal: halfLocal.toArray().map((v) => +v.toFixed(1)),
     localHalfZ,
     hullWidth_m: +hullWidth.toFixed(1),

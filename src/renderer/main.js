@@ -8,12 +8,14 @@ import { WebGPURenderer } from 'three/webgpu';
 import { CONFIG, warpSpeed } from '../shared/config.js';
 import { FlightController } from '../shared/flightController.js';
 import { OrbitCameraRig } from '../shared/cameraRig.js';
+import { cameraHullDistance, sweepHull } from '../shared/hullCollision.js';
 import { loadShip } from './ship/shipModel.js';
 import { PlanetSystem } from './planet/planetSystem.js';
 import { PlanetFlight } from '../shared/planet/flightEnv.js';
 import { R_PLANET, SUN_DIR, AIRLESS, PROFILE, PLANET_KEY } from '../shared/planet/constants.js';
 import { PROFILES } from '../shared/planet/profiles.js';
 import { terrainHeight } from '../shared/planet/terrain.js';
+import { maxTerrainHeight, sweepSurface } from '../shared/planet/surfaceSweep.js';
 import { createStarfieldTexture } from './space/starfield.js';
 import { SolarView } from './space/solarView.js';
 import { AU_m, EARTH_HELIO_POS_m } from '../shared/solar/solarBodies.js';
@@ -303,6 +305,7 @@ async function buildAiShips(otherDefs, playerModelGroup) {
     if (resolveShipModelUrl(def) === resolveShipModelUrl(playerDef)) {
       // 同级舰：直接克隆玩家模型（几何/材质共享，省内存）
       g = playerModelGroup.clone(true);
+      metrics = shipMetrics;
       const drop = [];
       g.traverse((o) => {
         if (o.name === 'noseAxisDebug' || o.name === 'colliderDebug') drop.push(o);
@@ -553,10 +556,10 @@ function resolveDockedPoses() {
   for (const s of _dockOrder) {
     if (!s.dockedTo) continue;
     const parent = s.dockedTo.targetId === playerDef.id
-      ? { id: playerDef.id, def: playerDef, pos: env.p, vel: env.v, quat: controller.quaternion }
+      ? { id: playerDef.id, def: playerDef, metrics: shipMetrics, pos: env.p, vel: env.v, quat: controller.quaternion }
       : aiShips.find((x) => x.id === s.dockedTo.targetId);
     if (!parent?.def) continue;
-    const pose = dockingPose(parent, s.dockedTo.port ?? 0, s.def);
+    const pose = dockingPose(parent, s.dockedTo.port ?? 0, s.def, null, s.metrics?.collisionProxies, s.metrics?.corridorCertified);
     if (!pose) continue;
     s.pos = [pose.pos.x, pose.pos.y, pose.pos.z];
     s.vel = [parent.vel[0], parent.vel[1], parent.vel[2]];
@@ -597,6 +600,8 @@ const docking = new DockingSystem({
   env,
   controller,
   getPlayerDef: () => playerDef,
+  getPlayerProxies: () => env.colliders,
+  getPlayerCertified: () => shipMetrics?.corridorCertified === true,
   getEntities: () => aiShips,
   onBanner: (msg) => flashBanner(msg),
   onBeforeDock: () => {
@@ -735,10 +740,10 @@ function updateVelHold() {
   env.autoVel = [ent.vel[0] + ex * s, ent.vel[1] + ey * s, ent.vel[2] + ez * s];
 }
 
-function parkedEntity(def, group, pos, quat) {
+function parkedEntity(def, group, pos, quat, metrics) {
   return {
     id: def.id, def, name: def.name, short: def.shortName ?? def.name, aliases: def.aliases ?? [],
-    group, metrics: null, bodyKey: 'earth', R: 0, e1: [1, 0, 0], e2: [0, 0, 1], omega: 0, phase: 0,
+    group, metrics, bodyKey: 'earth', R: 0, e1: [1, 0, 0], e2: [0, 0, 1], omega: 0, phase: 0,
     pos: pos.slice(), vel: [0, 0, 0], quat: quat.clone(),
     static: true, staticPos: pos.slice(), staticQuat: quat.clone(),
     dockedTo: null,
@@ -786,12 +791,12 @@ function rebuildCombat() {
  * 旧玩家舰留在原位成为 AI（停靠关系保留），新玩家舰的模型组移入 shipRoot。
  */
 function switchPlayerTo(id) {
-  if (!playerDef || !playerGroup) return false;
-  if (docking.isApproaching) docking.cancelApproach();
+  if (!playerDef || !playerGroup || docking.guide) return false;
   const opt = docking.switchOptions(playerDef.id).find((o) => o.id === id);
   if (!opt) { flashBanner('无法切换 · 只能沿停靠关系切换'); return false; }
   const target = aiShips.find((s) => s.id === id);
   if (!target) return false;
+  if (docking.isApproaching) docking.cancelApproach();
 
   autopilot.cancel();
   autopilot.stopOrbit();
@@ -810,7 +815,7 @@ function switchPlayerTo(id) {
   const oldGroup = playerGroup;
   const oldPos = env.p.slice();
   const oldQuat = controller.quaternion.clone();
-  const oldEnt = parkedEntity(oldDef, oldGroup, oldPos, oldQuat);
+  const oldEnt = parkedEntity(oldDef, oldGroup, oldPos, oldQuat, shipMetrics);
 
   if (opt.role === 'parent') {
     // 我停靠在 target 上 → 换成控制 target；旧舰钉在原对接口
@@ -840,8 +845,8 @@ function switchPlayerTo(id) {
 
   playerDef = target.def;
   playerGroup = target.group;
-  if (target.metrics) shipMetrics = target.metrics;
-  env.applyColliders(playerDef.colliders);
+  shipMetrics = target.metrics;
+  env.applyColliders(shipMetrics?.collisionProxies ?? playerDef.colliders);
   setPlayerPose(target);
   docking.selectTarget(null);
   axisLine = null;
@@ -877,7 +882,7 @@ window.__dockTest = {
   goto(id, dist = 3000, port = 0) {
     const t = aiShips.find((s) => s.id === id);
     if (!t || !playerDef) return false;
-    const pose = dockingPose(t, port, playerDef);
+    const pose = dockingPose(t, port, playerDef, null, env.colliders);
     if (!pose) return false;
     const p = pose.portPos.clone().addScaledVector(pose.portDir, dist);
     env.p = [p.x, p.y, p.z];
@@ -2113,7 +2118,7 @@ opsMenu = new OpsMenu({
     undock: () => {
       const t = docking.docked ? aiShips.find((s) => s.id === docking.docked.targetId) : null;
       const ok = docking.undock();
-      if (ok && t) engageVelHold(t, '已解除对接 · 随动保持');
+      if (ok && t && !docking.guide) engageVelHold(t, '已解除对接 · 随动保持');
       opsMenu.render();
       return ok;
     },
@@ -2364,9 +2369,11 @@ const camFollowQ = new Quaternion();    // 延迟跟随模式下的相机姿态
 let camFollowInit = false;
 let camFovDeg = CONFIG.camera.fovDeg;
 let camGroundT = 1;                 // 贴地时相机沿视线段的可用比例（平滑，避免来回闪）
-const guardP = new Vector3();
 const _camShipPos = new Vector3();
 const _camTmp = new Vector3();
+
+const _cameraShipInverse = new Quaternion();
+const _cameraHullDir = new Vector3();
 
 function placeCamera(dt = 0) {
   const shipPos = _camShipPos.set(env.p[0], env.p[1], env.p[2]);
@@ -2386,39 +2393,36 @@ function placeCamera(dt = 0) {
   const bc = nb.body.center;
 
   const build = () => {
+    if (docking.guide || docking.isDockedInHangar) {
+      // Keep the view inside the same surveyed tube; free orbit can put the
+      // camera through a hangar wall even when the actual shuttle is clear.
+      camWorld.copy(shipPos).addScaledVector(controller.forward, -24);
+      camUpW.copy(controller.up);
+      return;
+    }
     const local = rig.getLocalFrame();
-    camWorld.copy(shipPos).add(_camTmp.copy(local.dir).applyQuaternion(camQ).multiplyScalar(rig.distance));
+    _camTmp.copy(local.dir).applyQuaternion(camQ);
+    let distance = rig.distance;
+    const hullMargin = Math.max(1, camera.near * 2);
+    if (distance < env.colliderRadius + hullMargin) {
+      _cameraShipInverse.copy(shipQ).invert();
+      _cameraHullDir.copy(_camTmp).applyQuaternion(_cameraShipInverse);
+      distance = cameraHullDistance(_cameraHullDir.toArray(), env.colliders, distance, hullMargin);
+    }
+    camWorld.copy(shipPos).addScaledVector(_camTmp, distance);
     camUpW.copy(local.up).applyQuaternion(camQ).normalize();
   };
   build();
 
   // 贴地保护按“相机所在方向”的实际地形高度算（写死船下地形会让相机钻山）
   const MARGIN = 5;
-  const groundRAt = (x, y, z) => {
-    const dx = x - bc[0], dy = y - bc[1], dz = z - bc[2];
-    const r = Math.hypot(dx, dy, dz) || 1;
-    return nb.body.R + terrainHeight(dx / r, dy / r, dz / r, nb.body.profile, nb.body.R) + MARGIN;
-  };
-  // 贴地保护：沿"船 → 期望机位"的视线段找最远不穿地的位置（二分）。
-  // 位置随几何连续变化，不再做"抬高俯仰 + 径向硬抬"那种每帧跳变；
-  // 相机只会稳定地停在贴地位置，不会反复前后缩放/闪。
-  const groundBelow = (x, y, z) => {
-    const dx = x - bc[0], dy = y - bc[1], dz = z - bc[2];
-    return Math.hypot(dx, dy, dz) < groundRAt(x, y, z);
-  };
+  // 出发点、终点都在地面之上也可能穿过地平线或山脊；
+  // 使用和曲速飞行相同的表面扫掠，而不是只在终点进地时才检查。
   const segX = camWorld.x - shipPos.x;
   const segY = camWorld.y - shipPos.y;
   const segZ = camWorld.z - shipPos.z;
-  let tTarget = 1;
-  if (groundBelow(camWorld.x, camWorld.y, camWorld.z)) {
-    let lo = 0.04, hi = 1;
-    for (let i = 0; i < 14; i++) {
-      const mid = (lo + hi) * 0.5;
-      guardP.set(shipPos.x + segX * mid, shipPos.y + segY * mid, shipPos.z + segZ * mid);
-      if (groundBelow(guardP.x, guardP.y, guardP.z)) hi = mid; else lo = mid;
-    }
-    tTarget = lo;
-  }
+  const hit = sweepSurface(env.p, [camWorld.x, camWorld.y, camWorld.z], [nb.body], MARGIN);
+  const tTarget = hit ? Math.max(Math.min(1, 0.01 / Math.hypot(segX, segY, segZ)), hit.t) : 1;
   // 收紧立即生效（几何连续，不会跳）；放松缓慢过渡（离开地面时不弹）
   if (tTarget < camGroundT) camGroundT = tTarget;
   else if (dt > 0) camGroundT += (tTarget - camGroundT) * Math.min(1, dt * 2.2);
@@ -2430,11 +2434,11 @@ function placeCamera(dt = 0) {
   // 兜底：船贴地时视线段本身可能略低于地表，沿径向最小抬起（连续，不会闪）
   {
     const crx = camWorld.x - bc[0], cry = camWorld.y - bc[1], crz = camWorld.z - bc[2];
-    const crl = Math.hypot(crx, cry, crz) || 1;
-    const need = groundRAt(camWorld.x, camWorld.y, camWorld.z);
-    if (crl < need) {
-      const k = need / crl;
-      camWorld.set(bc[0] + crx * k, bc[1] + cry * k, bc[2] + crz * k);
+    const crl = Math.hypot(crx, cry, crz);
+    if (crl < nb.body.R + maxTerrainHeight(nb.body.profile) + MARGIN) {
+      const [nx, ny, nz] = crl > 0 ? [crx / crl, cry / crl, crz / crl] : env.up;
+      const need = nb.body.R + terrainHeight(nx, ny, nz, nb.body.profile, nb.body.R) + MARGIN;
+      if (crl < need) camWorld.set(bc[0] + nx * need, bc[1] + ny * need, bc[2] + nz * need);
     }
   }
   // 相机相对渲染：相机在原点
@@ -2546,6 +2550,42 @@ let acc = 0;
 let fps = 0;
 let frames = 0;
 let fpsT = 0;
+let lastHullContact = null;
+
+function resolvePlayerHull(start) {
+  if (!shipReady || docking.isDocked) return;
+  const end = env.p;
+  let first = null;
+  for (const target of aiShips) {
+    // Attached craft move with us, so their relative position isn't a collision.
+    if (target.dead || target.dockedTo?.targetId === playerDef.id) continue;
+    if (docking.insideCertifiedGuide(target, start, end)) continue;
+    const hit = sweepHull(start, end, controller.quaternion, env.colliders, target, env.colliderRadius);
+    if (hit && (!first || hit.t < first.hit.t)) first = { hit, target };
+  }
+  if (!first) { lastHullContact = null; return; }
+  const { hit, target } = first;
+  env.p = hit.position;
+  controller.position.set(...env.p);
+  const rel = new Vector3(...env.v).sub(new Vector3(...target.vel));
+  const inward = rel.dot(hit.normal);
+  if (inward < 0) env.v = env.v.map((v, i) => v - inward * hit.normal.getComponent(i));
+  if (env.warpActive) {
+    env.setWarp(false);
+    env.v = target.vel.slice();
+  }
+  if (autopilot.mode !== 'none') autopilot.cancel();
+  if (env.orbitHold) env.stopOrbitHold();
+  if (docking.isApproaching) {
+    if (docking.guide) docking.interruptGuide(hit.t);
+    else docking.cancelApproach();
+    env.v = target.vel.slice();
+  }
+  if (lastHullContact !== target.id) {
+    lastHullContact = target.id;
+    flashBanner(`舰体接触 · ${target.short ?? target.name}`);
+  }
+}
 
 function frame(now) {
   const pAcc = perfMark();
@@ -2576,9 +2616,19 @@ function frame(now) {
   updateVelHold();
   updateVelSync();
 
+  const hullStart = env.p.slice();
+  for (const s of aiShips) {
+    s.collisionPrev = s.pos.slice();
+    if (s.metrics?.corridorCertified) {
+      s.collisionPrevQuat ??= new Quaternion();
+      s.collisionPrevQuat.copy(s.quat);
+      s.collisionPrevVel = s.vel.slice();
+    }
+  }
   let steps = 0;
   while (acc >= DT && steps < 8) {
-    env.advance(DT, timeAccel, { pitchDir, rollDir, yawDir, rcs: env.rcsInput });
+    env.advance(DT, docking.guide ? Math.min(timeAccel, 1) : timeAccel,
+      docking.guide ? { rcs: [0, 0, 0] } : { pitchDir, rollDir, yawDir, rcs: env.rcsInput });
     acc -= DT;
     steps++;
   }
@@ -2587,8 +2637,11 @@ function frame(now) {
   // AI 世界位姿 → 曲速伴飞跟随 → 停靠跟随（玩家）→ 停靠链（AI）→ 相机
   updateAiPoses(env.time);
   autopilot.postUpdate();
+  docking.syncGuide(raw);
   docking.syncDocked();
   resolveDockedPoses();
+  resolvePlayerHull(hullStart);
+  docking.finishGuideFrame();
   placeCamera(raw);
   // 曲速启动镜头导演：蓄力/拉长/飞走段把相机钉在原地（不追尾）
   warpFx.holdCamera(camWorld, camera);
@@ -2750,27 +2803,6 @@ function spawnPlayerFromScenario(def) {
   return false;
 }
 
-/** 停靠出生：目标 AI 舰已构建后，直接放到目标对接口并进入停靠状态 */
-function spawnPlayerDocked(def) {
-  if (!def?.dockedTo) return false;
-  const t = aiShips.find((s) => s.id === def.dockedTo.targetId);
-  if (!t) return false;
-  const maxPort = Math.max(0, (t.def?.dockingPorts?.length ?? 1) - 1);
-  const idx = Math.max(0, Math.min(maxPort, Number(def.dockedTo.port) || 0));
-  const pose = dockingPose(t, idx, def);
-  if (!pose) return false;
-  env.p = [pose.pos.x, pose.pos.y, pose.pos.z];
-  env.v = [t.vel[0], t.vel[1], t.vel[2]];
-  controller.setAttitude(pose.forward, pose.up, 0);
-  controller.position.set(pose.pos.x, pose.pos.y, pose.pos.z);
-  env.autoVel = null;
-  env.orbitHold = null;
-  env.impulseActive = false;
-  env.impulseBraking = false;
-  docking.setPlayerDocked({ targetId: t.id, portIndex: idx });
-  return true;
-}
-
 // ---------------- 启动
 async function boot() {
   // 先选船（--smoke / noinput 自动选第一艘；?ship=id 指定）
@@ -2783,7 +2815,7 @@ async function boot() {
   env.applyColliders(selected.colliders);
   env.initParked();
   // 场景编辑器里配置了轨道/定点/巡逻的舰船：直接在该位置开局，而不是地面
-  spawnPlayerFromScenario(selected);
+  const spawned = spawnPlayerFromScenario(selected);
   // 进入游戏默认推进：常规（低速）脉冲，O/L 正/反推力；不是高速档
   env.setImpulseMode('normal');
   env.setImpulse(false, 0);
@@ -2803,6 +2835,9 @@ async function boot() {
   );
   shipRoot.add(group);
   playerGroup = group;
+  shipMetrics = metrics;
+  env.applyColliders(metrics.collisionProxies);
+  if (!selected.dockedTo && !spawned) env.initParked();
   // 同级舰共享模型；其它 AI 舰按各自 class 文件夹加载（或克隆玩家模型）
   // 场景只放 index.json 里显式配置的舰；未配置的类只在开始列表里可选，不自动刷进场景
   const others = defs.filter((d) => d.id !== selected.id && d.sceneDefault !== false);
@@ -2810,14 +2845,15 @@ async function boot() {
 
   // 停靠出生要等母舰/空间站构建完成：直接放到对接口并进入停靠状态
   if (selected.dockedTo) {
-    if (spawnPlayerDocked(selected)) {
+    if (docking.restoreScenarioDock(selected.dockedTo)) {
       // 停靠开局时稍微拉远并抬高镜头，避免相机卡在空间站/舱壁内部
       rig.distance = Math.max(rig.distance, 2600);
       rig.pitch = Math.max(rig.pitch, 0.45);
       placeCamera();
       flashBanner(`开局停靠 · ${selected.dockedTo.targetId}`);
     } else {
-      flashBanner('停靠目标不存在 · 已按默认位置开局');
+      env.initParked();
+      flashBanner('指定泊位不可用 · 已按默认位置开局');
     }
   }
 

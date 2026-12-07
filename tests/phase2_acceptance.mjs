@@ -100,6 +100,12 @@ function check(id, name, ok, detail) {
   const h0 = env.altitude;
   controller.setThrottleLevel(3); // 1/4 档 = 0.25 × Vmax = 3000 m/s
   env.setPitchDeg(30);
+  // This fixture sets a 30° attitude instantaneously, unlike player input. Seat
+  // the pitched hull before measuring integration, so the test starts at contact
+  // rather than measuring correction of an initially intersecting hull.
+  const takeoffUp = env.up;
+  const takeoffRadius = env.surfaceRadiusOf(env.primary, takeoffUp) + env.groundExtent(takeoffUp);
+  env.p = takeoffUp.map((u, i) => env.primary.center[i] + takeoffRadius * u);
 
   const rows = [];           // 逐物理子步
   const DT_RENDER = CONFIG.sim.fixedStep_s;

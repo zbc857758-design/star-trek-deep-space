@@ -1,12 +1,19 @@
 // 对接系统：5000 m 球形探测 + 船头朝前的平滑接近 + 贴靠后把飞船锁定在目标对接口上。
 // 只接管 env.autoVel 与 controller 姿态；不改变飞行物理本身。
 import { Vector3, Quaternion, Matrix4 } from 'three';
+import { exteriorBerthOffset } from '../shared/hullCollision.js';
+import { berthCenter, classOf, HANGAR, hangarAvailable, hangarStationAvailable } from '../shared/spacedockCorridor.js';
 
 const DETECT_R_m = 5000;
 const DOCK_GAP_m = 0.6;
 const TURN_DEG_S = 35;
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function needsExteriorBerth(target, shipDef) {
+  const id = shipDef?.classId ?? shipDef?.id;
+  return target.def?.classId === 'earth-space-dock' || id === 'danube';
+}
 
 /** 目标实体当前世界位姿（实体 pos/vel 为 f64 世界坐标，quat 为姿态） */
 function poseOf(ent) {
@@ -20,7 +27,10 @@ function poseOf(ent) {
 /** 对接口世界位置 / 朝外方向 / 目标上方向 */
 export function portWorld(target, portIndex) {
   const ports = target.def?.dockingPorts ?? [];
-  const port = ports[clamp(portIndex, 0, Math.max(0, ports.length - 1))];
+  const special = portIndex === HANGAR.index && hangarStationAvailable(target);
+  const port = special
+    ? { position: berthCenter(), direction: HANGAR.direction, radius_m: 4, guided: true }
+    : ports[portIndex];
   if (!port) return null;
   const pos = new Vector3(...target.pos);
   const quat = target.quat;
@@ -76,13 +86,13 @@ function quatFromVectors(a, b) {
  * 在本船应该停成的姿态：本船对接口（优先船头方向的口）贴合目标口，
  * 本船 +Z（船头）朝向目标口内侧。没有对接口的船用船头直接贴靠。
  */
-export function dockingPose(target, portIndex, shipDef, myPortIndex = null) {
+export function dockingPose(target, portIndex, shipDef, myPortIndex = null, shipProxies = shipDef?.colliders, playerCertified = false) {
   const pw = portWorld(target, portIndex);
-  if (!pw) return null;
+  if (!pw || (pw.port.guided && !hangarAvailable(target, shipDef, playerCertified))) return null;
   const F = pw.Dw.clone().multiplyScalar(-1);   // 停靠后船头方向
   const ports = shipDef?.dockingPorts ?? [];
   let myPort = null;
-  if (ports.length) {
+  if (ports.length && !pw.port.guided) {
     // 指定了本舰对接口就用它；否则自动挑最接近船头的口
     myPort = (myPortIndex != null && ports[myPortIndex])
       ? ports[myPortIndex]
@@ -115,21 +125,39 @@ export function dockingPose(target, portIndex, shipDef, myPortIndex = null) {
     } else {
       quat = new Quaternion();
     }
-    pos = pw.Pw.clone().addScaledVector(pw.Dw, (shipDef?.length_m ?? 100) * 0.5 + DOCK_GAP_m);
+    pos = pw.port.guided ? pw.Pw.clone() : pw.Pw.clone().addScaledVector(pw.Dw, (shipDef?.length_m ?? 100) * 0.5 + DOCK_GAP_m);
+  }
+  // Some legacy berths are embedded in the hull. Spacedock and Danube use
+  // exterior berths until the affected hangars have authored entry corridors.
+  const targetProxies = target.metrics?.collisionProxies ?? target.def?.colliders;
+  if (!pw.port.guided && needsExteriorBerth(target, shipDef) && targetProxies?.length) {
+    const hull = shipProxies?.length ? shipProxies : [{
+      type: 'obb', center: [0, 0, 0], halfExtents: Array(3).fill((shipDef?.length_m ?? 100) / 2),
+    }];
+    const inv = target.quat.clone().invert();
+    const localPos = pos.clone().sub(new Vector3(...target.pos)).applyQuaternion(inv);
+    const localDir = pw.Dw.clone().applyQuaternion(inv);
+    const offset = exteriorBerthOffset(localPos.toArray(), localDir.toArray(),
+      inv.multiply(quat), hull, targetProxies);
+    pos.addScaledVector(pw.Dw, offset);
+    pw.Pw.addScaledVector(pw.Dw, offset);
   }
   const upV = up.applyQuaternion(quat);
   // pose.forward 必须是"停靠后的船头方向"：局部 +Z 经 quat 转过去。
   // 只有船头对接口 (+Z) 才恰好等于停靠轴 F；船尾/侧面口时不能用 F，
   // 否则姿态与位置会各按一套方向摆放，船体会离对接口一段距离。
   const noseV = new Vector3(0, 0, 1).applyQuaternion(quat);
-  return { pos, quat, forward: noseV, up: upV, portPos: pw.Pw, portDir: pw.Dw, dockAxis: F };
+  return { pos, quat, forward: noseV, up: upV, portPos: pw.Pw, portDir: pw.Dw, dockAxis: F, guided: !!pw.port.guided };
 }
 
 export class DockingSystem {
-  constructor({ env, controller, getPlayerDef, getEntities, onBanner, onBeforeDock, onDocked }) {
+  constructor({ env, controller, getPlayerDef, getPlayerProxies, getPlayerCertified, getEntities, onBanner, onBeforeDock, onDocked }) {
     this.env = env;
     this.controller = controller;
     this.getPlayerDef = getPlayerDef;
+    this.getPlayerProxies = getPlayerProxies;
+    this.getPlayerCertified = getPlayerCertified;
+    this.guide = null;
     this.getEntities = getEntities;
     this.onBanner = onBanner || (() => {});
     this.onBeforeDock = onBeforeDock || (() => {});
@@ -146,7 +174,15 @@ export class DockingSystem {
 
   get isDocked() { return this.mode === 'docked' && !!this.docked; }
   get isApproaching() { return this.mode === 'approach'; }
+  get isDockedInHangar() {
+    return this.isDocked && this.docked.portIndex === HANGAR.index
+      && this.canGuide(this.entityById(this.docked.targetId));
+  }
   get busy() { return this.mode !== 'idle'; }
+
+  canGuide(target) {
+    return hangarAvailable(target, this.getPlayerDef(), this.getPlayerCertified?.());
+  }
 
   entityById(id) {
     return this.getEntities().find((s) => s.id === id) ?? null;
@@ -158,6 +194,7 @@ export class DockingSystem {
 
   /** 由切换飞船流程直接设置停靠关系（不做动画） */
   setPlayerDocked(rel) {
+    this.guide = null;
     this.docked = rel ? { targetId: rel.targetId, portIndex: rel.portIndex ?? 0 } : null;
     if (this.docked) {
       this.mode = 'docked';
@@ -170,6 +207,26 @@ export class DockingSystem {
     this.targetId = null;
     this.myPortIndex = null;
     this.dockMyPortIndex = null;
+  }
+
+  /** 恢复场景停靠关系。找不到指定泊位时拒绝，不能偷偷改用别的泊位。 */
+  restoreScenarioDock(rel) {
+    if (!rel?.targetId) return false;
+    const target = this.entityById(rel.targetId);
+    const portIndex = rel.port ?? 0;
+    if (!target || target.dead || !Number.isInteger(portIndex) || portIndex < 0) return false;
+    const pose = dockingPose(target, portIndex, this.getPlayerDef(), null,
+      this.getPlayerProxies?.(), this.getPlayerCertified?.());
+    if (!pose) return false;
+    this.setPlayerDocked({ targetId: target.id, portIndex });
+    this.env.p = pose.pos.toArray();
+    this.env.v = target.vel.slice();
+    this.env.orbitHold = null;
+    this.env.impulseActive = false;
+    this.env.impulseBraking = false;
+    this.controller.setAttitude(pose.forward, pose.up, 0);
+    this.controller.position.copy(pose.pos);
+    return true;
   }
 
   /** 本舰的对接口清单（含占用的子船），菜单用来先选“用哪个口对接/解除” */
@@ -222,7 +279,7 @@ export class DockingSystem {
           name: e.short ?? e.name ?? e.id,
           fullName: e.name ?? e.id,
           dist: d,
-          ports: e.def.dockingPorts.length,
+          ports: e.def.dockingPorts.length + Number(this.canGuide(e)),
           kind: e.def.kind ?? 'ship',
         };
       })
@@ -270,14 +327,15 @@ export class DockingSystem {
     const me = this.playerId();
     const occupants = this.getEntities()
       .filter((e) => e.id !== me && e.dockedTo?.targetId === t.id);
-    return (t.def?.dockingPorts ?? []).map((p, i) => {
-      const o = occupants.find((e) => (e.dockedTo.port ?? 0) === i);
-      return {
-        index: i,
-        name: `${i + 1}号口`,
-        radius_m: p.radius_m,
-        occupied: o ? { id: o.id, name: o.short ?? o.name ?? o.id } : null,
-      };
+    const ports = (t.def?.dockingPorts ?? []).map((p, i) => ({
+      index: i, name: `${i + 1}号口`, radius_m: p.radius_m,
+    }));
+    if (this.canGuide(t)) ports.push({
+      index: HANGAR.index, name: '5号口 · Danube 内机库', radius_m: 4,
+    });
+    return ports.map((p) => {
+      const o = occupants.find((e) => (e.dockedTo.port ?? 0) === p.index);
+      return { ...p, occupied: o ? { id: o.id, name: o.short ?? o.name ?? o.id } : null };
     });
   }
 
@@ -288,7 +346,12 @@ export class DockingSystem {
       this.onBanner?.('目标没有可用的对接口');
       return false;
     }
-    if (this.isDocked) this.onBanner?.('已停靠，请先解除对接');
+    if (this.isDocked) { this.onBanner?.('已停靠，请先解除对接'); return false; }
+    if (this.guide) return false;
+    if (portIndex === HANGAR.index && t.def.dockingPorts.length === HANGAR.index && !this.canGuide(t)) {
+      this.onBanner?.('内机库只开放给已校验的原版 Danube 和地球船坞');
+      return false;
+    }
     // 先选的本舰对接口若已被子船占用，不能重复使用
     if (this.myPortIndex != null) {
       const used = this.getEntities().some((e) => e.id !== this.playerId()
@@ -305,7 +368,7 @@ export class DockingSystem {
       t.staticPos = t.pos.slice();
       t.staticQuat = t.quat.clone();
     }
-    const idx = clamp(portIndex, 0, t.def.dockingPorts.length - 1);
+    const idx = clamp(portIndex, 0, t.def.dockingPorts.length - 1 + Number(this.canGuide(t)));
     // 对方这个口已经停着别的船：不能占用
     const occupant = this.getEntities().find((e) => e.id !== this.playerId()
       && e.dockedTo?.targetId === t.id && (e.dockedTo.port ?? 0) === idx);
@@ -316,20 +379,27 @@ export class DockingSystem {
     this.onBeforeDock?.();
     const def = this.getPlayerDef();
     this.dockMyPortIndex = this.myPortIndex;
-    const pose = dockingPose(t, idx, def, this.dockMyPortIndex);
+    const pose = dockingPose(t, idx, def, this.dockMyPortIndex, this.getPlayerProxies?.(), this.getPlayerCertified?.());
     if (!pose) return false;
 
     const p = new Vector3(...this.env.p);
-    const stagingDist = Math.max(500, (def?.length_m ?? 100) * 0.8, (t.def.length_m ?? 100) * 0.45 + 250);
+    const stagingDist = pose.guided ? HANGAR.outer - HANGAR.centerAtBerth : Math.max(500, (def?.length_m ?? 100) * 0.8, (t.def.length_m ?? 100) * 0.45 + 250);
     const toP = p.clone().sub(pose.portPos);
     const movingTarget = Math.hypot(t.vel[0], t.vel[1], t.vel[2]) > 100;
-    const behind = toP.dot(pose.portDir) < stagingDist * 0.2;
+    const along = toP.dot(pose.portDir);
+    const behind = along < stagingDist * 0.2;
+    const exterior = needsExteriorBerth(t, def);
     let detourSide = null;
-    // 移动目标不再绕侧向中转点（绕行会被目标甩开），直接追动态停靠点
-    if (behind && !movingTarget) {
-      const perp = toP.clone().addScaledVector(pose.portDir, -toP.dot(pose.portDir));
-      if (perp.lengthSq() < 1) perp.copy(pose.up);
-      detourSide = perp.normalize();
+    // 船坞即使在公转也需要绕过站体；普通移动目标保留直接追踪。
+    if (behind && (!movingTarget || exterior)) {
+      if (pose.guided) {
+        const side = new Vector3().crossVectors(pose.up, pose.portDir).normalize();
+        detourSide = side.multiplyScalar(toP.dot(side) < 0 ? -1 : 1);
+      } else {
+        const perp = toP.clone().addScaledVector(pose.portDir, -toP.dot(pose.portDir));
+        if (perp.lengthSq() < 1) perp.copy(pose.up);
+        detourSide = perp.normalize();
+      }
     }
 
     this.mode = 'approach';
@@ -337,7 +407,8 @@ export class DockingSystem {
     this.targetId = targetId;
     this.portIndex = idx;
     // 航点不再存世界坐标：目标移动/公转时每帧根据当前对接口位姿重新计算
-    this.ap = { stagingDist, detourSide, leg: 0, t: 0, fast: movingTarget };
+    this.ap = { stagingDist, detourSide, exterior,
+      detourAlong: along, leg: 0, t: 0, fast: movingTarget };
     this.env.autoVel = [0, 0, 0];
     this.env.setImpulse(false, 0);
     this.env.setImpulseMode('normal');
@@ -349,6 +420,11 @@ export class DockingSystem {
 
   cancelApproach() {
     if (this.mode !== 'approach') return false;
+    if (this.guide) {
+      this.guide.out = true;
+      this.onBanner?.('正在沿机库通道退出');
+      return true;
+    }
     this.env.autoVel = null;
     this.mode = 'idle';
     this.ap = null;
@@ -361,7 +437,13 @@ export class DockingSystem {
   undock() {
     if (!this.isDocked) return false;
     const t = this.entityById(this.docked.targetId);
-    const pose = t ? dockingPose(t, this.docked.portIndex, this.getPlayerDef(), this.dockMyPortIndex) : null;
+    const pose = t ? dockingPose(t, this.docked.portIndex, this.getPlayerDef(), this.dockMyPortIndex, this.getPlayerProxies?.(), this.getPlayerCertified?.()) : null;
+    if (pose?.guided) {
+      this.setGuide(t, true);
+      this.docked = null;
+      this.onBanner?.('正在退出内机库');
+      return true;
+    }
     // 解除对接 = 平移让开 60 m，但速度仍与母船/空间站完全同步（不额外加减速）
     this.env.autoVel = null;
     this.env.impulseActive = false;
@@ -390,7 +472,11 @@ export class DockingSystem {
       id: me, def: this.getPlayerDef(),
       pos: this.env.p, vel: this.env.v, quat: this.controller.quaternion,
     };
-    const pose = dockingPose(parent, child.dockedTo.port ?? 0, child.def);
+    const pose = dockingPose(parent, child.dockedTo.port ?? 0, child.def, null, child.metrics?.collisionProxies);
+    if (child.dockedTo.port === HANGAR.index && classOf(parent.def) === 'earth-space-dock') {
+      this.onBanner?.('请切换到 Danube 后使用机库引导退出');
+      return false;
+    }
     child.dockedTo = null;
     if (pose) {
       // 与子舰侧解除一致：沿口外向平移 60 m，速度与母舰完全同步
@@ -414,10 +500,10 @@ export class DockingSystem {
   // ---------------------------------------------------------------- 每帧
   /** 接近段：航点 → 对正 → 低速贴靠 */
   updateApproach(dt) {
-    if (this.mode !== 'approach') return;
+    if (this.mode !== 'approach' || this.guide) return;
     const t = this.entityById(this.targetId);
     const def = this.getPlayerDef();
-    const pose = t ? dockingPose(t, this.portIndex, def, this.dockMyPortIndex) : null;
+    const pose = t ? dockingPose(t, this.portIndex, def, this.dockMyPortIndex, this.getPlayerProxies?.(), this.getPlayerCertified?.()) : null;
     if (!t || !pose) { this.cancelApproach(); return; }
     const ap = this.ap;
     ap.t += dt;
@@ -438,29 +524,56 @@ export class DockingSystem {
     // 否则越过接口附近时目标方向会瞬间翻转，飞船原地绕圈）。
     // 关键：停靠点/中转点始终跟随目标的“当前”对接口位姿，而不是 start() 时的快照。
     // 否则目标在轨道上以数 km/s 移动时，飞船会飞向留在原地的旧航点，永远追不上。
-    const staging = pose.portPos.clone().addScaledVector(pose.portDir, ap.stagingDist);
+    const staging = (ap.exterior ? pose.pos : pose.portPos).clone().addScaledVector(pose.portDir, ap.stagingDist);
     const waypoints = [];
     if (ap.detourSide) {
       let side = ap.detourSide.clone();
       side.addScaledVector(pose.portDir, -side.dot(pose.portDir));
       if (side.lengthSq() < 1e-6) side.copy(pose.up);
-      waypoints.push(pose.portPos.clone().addScaledVector(side.normalize(), ap.stagingDist));
+      side.normalize();
+      if (ap.exterior) {
+        const lateral = Math.max(ap.stagingDist, (t.def.length_m ?? 100) * 0.65 + (def?.length_m ?? 100));
+        const offset = side.multiplyScalar(lateral);
+        // Travel sideways first, then parallel to the berth normal, rather than
+        // cutting diagonally from the backside through the station.
+        waypoints.push(pose.portPos.clone().add(offset).addScaledVector(pose.portDir, ap.detourAlong));
+        waypoints.push(staging.clone().add(offset));
+      } else {
+        waypoints.push(pose.portPos.clone().addScaledVector(side, ap.stagingDist));
+      }
     }
     waypoints.push(staging);
     const wp = waypoints[ap.leg];
     let aim;
     let velDir;
     let speed;
+    let guidancePoint = staging;
     const fast = !!ap.fast;
-    if (wp) {
+    if (pose.guided && !wp) {
+      // Settle at the surveyed exterior entry before engaging the guide.
+      const toEntry = staging.clone().sub(p);
+      const dist = toEntry.length();
+      const relSpeed = new Vector3(...this.env.v).sub(new Vector3(...t.vel)).length();
+      if (dist < 1.0 && relSpeed < 14
+        && fwd.dot(pose.forward) > 0.9998 && this.controller.up.dot(pose.up) > 0.9998) {
+        this.setGuide(t, false);
+        this.onBanner?.('已进入 Danube 机库引导通道');
+        return;
+      }
+      aim = pose.forward.clone();
+      velDir = dist > 1e-8 ? toEntry.multiplyScalar(1 / dist) : aim;
+      speed = Math.min(50, dist * 0.5);
+    } else if (wp) {
+      guidancePoint = wp;
       const toWp = wp.clone().sub(p);
       const dWp = toWp.length();
       aim = dWp > 1e-3 ? toWp.multiplyScalar(1 / dWp) : pose.forward.clone();
       velDir = aim;
       let g = clamp((fwd.dot(aim) - 0.1) / 0.5, 0, 1);
       if (fast) g = Math.max(0.35, g);   // 移动目标：边转身边快速接近，不能一直等机头对准
-      speed = clamp(dWp / (fast ? 1.2 : 4), 2, fast ? 3000 : 600) * g;
-      if (dWp < (fast ? 80 : 45)) ap.leg++;
+      speed = pose.guided ? Math.min(300, 0.55 * dWp) * Math.max(0.6, g)
+        : clamp(dWp / (fast ? 1.2 : 4), 2, fast ? 3000 : 600) * g;
+      if (dWp < (pose.guided ? 18 : fast ? 80 : 45)) ap.leg++;
     } else {
       const toDock = pose.pos.clone().sub(p);
       const d = toDock.length();
@@ -468,7 +581,12 @@ export class DockingSystem {
       let g = clamp((fwd.dot(aim) - 0.15) / 0.6, 0, 1);
       if (fast) g = Math.max(0.35, g);
       // 指数收敛：速度 ≈ 剩余距离 × 系数，越近越慢，避免贴到口上又弹开
-      speed = Math.min(fast ? 1200 : 150, d * (fast ? 1.5 : 0.9))
+      // A fast moving station still needs a damped final berth approach.
+      // The velocity servo has inertia; too much gain overshoots the skin.
+      const berthGain = ap.exterior
+        ? Math.min(0.5, 0.23 / Math.max(0.05, this.env.cfg?.impulse?.autoTau_s ?? 0.45))
+        : fast ? 1.5 : 0.9;
+      speed = Math.min(fast ? 1200 : 150, d * berthGain)
         * (0.25 + 0.75 * g);
       velDir = d > 1e-6 ? toDock.multiplyScalar(1 / d) : aim;
     }
@@ -476,10 +594,22 @@ export class DockingSystem {
     // 全程按"目标上方"为基准对齐姿态（含滚转），平着飞进口，不在贴口瞬间掰正
     this.controller.aimAttitude(aim, pose.up, turn, pose.forward);
     const tvel = t.vel;
+    const spinVelocity = new Vector3();
+    if (pose.guided && dt > 0 && t.collisionPrevQuat) {
+      const offset = guidancePoint.clone().sub(new Vector3(...t.pos));
+      const prevOffset = offset.clone().applyQuaternion(t.quat.clone().invert()).applyQuaternion(t.collisionPrevQuat);
+      spinVelocity.copy(offset).sub(prevOffset).multiplyScalar(1 / dt);
+      // The physical velocity servo otherwise lags orbital acceleration, which
+      // can leave the Danube several metres off the surveyed entry axis.
+      if (t.collisionPrevVel) {
+        const tau = this.env.cfg?.impulse?.autoTau_s ?? 0.45;
+        spinVelocity.addScaledVector(new Vector3(...t.vel).sub(new Vector3(...t.collisionPrevVel)), tau / dt);
+      }
+    }
     this.env.autoVel = [
-      tvel[0] + velDir.x * speed,
-      tvel[1] + velDir.y * speed,
-      tvel[2] + velDir.z * speed,
+      tvel[0] + velDir.x * speed + spinVelocity.x,
+      tvel[1] + velDir.y * speed + spinVelocity.y,
+      tvel[2] + velDir.z * speed + spinVelocity.z,
     ];
 
     // 最终贴靠判定：位置、姿态、相对速度都到位才吸合
@@ -499,7 +629,7 @@ export class DockingSystem {
     const snapDist = fast
       ? Math.max(10, Math.min(30, (def?.length_m ?? 100) * 0.06))
       : Math.max(6, Math.min(20, (def?.length_m ?? 100) * 0.05));
-    if (ap.leg >= waypoints.length && dockDist < snapDist
+    if (!pose.guided && ap.leg >= waypoints.length && dockDist < snapDist
       && noseDot > Math.cos(10 * Math.PI / 180)
       && upDot > Math.cos(18 * Math.PI / 180)
       && dv < (fast ? 100 : 30)) {
@@ -518,6 +648,83 @@ export class DockingSystem {
     }
   }
 
+  setGuide(target, out) {
+    const s = out ? HANGAR.centerAtBerth : HANGAR.outer;
+    this.guide = { targetId: target.id, out, s, lastS: s };
+    this.mode = 'approach';
+    this.env.autoVel = target.vel.slice();
+  }
+
+  syncGuide(dt) {
+    if (!this.guide) return;
+    const g = this.guide;
+    const t = this.entityById(g.targetId);
+    if (!t || t.dead || !this.canGuide(t)) {
+      this.guide = null;
+      this.cancelApproach();
+      return;
+    }
+    const pose = dockingPose(t, HANGAR.index, this.getPlayerDef(), null, this.getPlayerProxies?.(), this.getPlayerCertified?.());
+    if (!pose) return;
+    g.lastS = g.s;
+    const wanted = g.out ? HANGAR.outer : HANGAR.centerAtBerth;
+    const distance = Math.abs(wanted - g.s);
+    const rate = Math.min(HANGAR.speed, Math.max(2, distance * 0.6));
+    g.s += Math.sign(wanted - g.s) * Math.min(distance, rate * Math.min(0.1, Math.max(0, dt)));
+    const pos = pose.pos.clone().addScaledVector(pose.portDir, g.s - HANGAR.centerAtBerth);
+    this.env.p = pos.toArray();
+    this.env.v = t.vel.slice();
+    this.env.autoVel = t.vel.slice();
+    this.controller.position.copy(pos);
+    this.controller.setAttitude(pose.forward, pose.up, 0);
+  }
+
+  /** Only the specific moving station, with the audited shuttle on the guide. */
+  insideCertifiedGuide(target, start, end) {
+    const g = this.guide;
+    if (!g || g.targetId !== target.id || !this.canGuide(target)) return false;
+    const dir = new Vector3(...HANGAR.direction).normalize();
+    const right = new Vector3().crossVectors(new Vector3(0, 1, 0), dir).normalize();
+    const up = new Vector3().crossVectors(dir, right).normalize();
+    const origin = new Vector3(...HANGAR.origin);
+    const inside = (point, pos, q) => {
+      const local = new Vector3(...point).sub(new Vector3(...pos))
+        .applyQuaternion(q.clone().invert()).sub(origin);
+      const axial = local.dot(dir);
+      return Math.abs(local.dot(right)) < 0.5 && Math.abs(local.dot(up)) < 0.4
+        && axial >= HANGAR.centerAtBerth - 0.1 && axial <= HANGAR.outer + 0.5;
+    };
+    return inside(start, target.collisionPrev ?? target.pos, target.collisionPrevQuat ?? target.quat)
+      && inside(end, target.pos, target.quat);
+  }
+
+  interruptGuide(t) {
+    if (!this.guide) return;
+    const g = this.guide;
+    g.s = g.lastS + (g.s - g.lastS) * clamp(t, 0, 1);
+    g.out = true;
+  }
+
+  finishGuideFrame() {
+    const g = this.guide;
+    if (!g || g.s !== (g.out ? HANGAR.outer : HANGAR.centerAtBerth)) return;
+    const target = this.entityById(g.targetId);
+    this.guide = null;
+    this.ap = null;
+    this.targetId = null;
+    if (!g.out && target) {
+      this.docked = { targetId: target.id, portIndex: HANGAR.index };
+      this.mode = 'docked';
+      this.onDocked?.(target, HANGAR.index);
+      this.onBanner?.('已停靠 · 地球船坞 Danube 内泊位');
+    } else {
+      this.docked = null;
+      this.mode = 'idle';
+      this.env.autoVel = null;
+      this.onBanner?.('已退出内机库');
+    }
+  }
+
   /** 已停靠：每帧把本船钉在目标对接口上（目标移动也跟随） */
   syncDocked() {
     if (!this.isDocked) return;
@@ -528,7 +735,7 @@ export class DockingSystem {
       this.env.autoVel = null;
       return;
     }
-    const pose = dockingPose(t, this.docked.portIndex, this.getPlayerDef(), this.dockMyPortIndex);
+    const pose = dockingPose(t, this.docked.portIndex, this.getPlayerDef(), this.dockMyPortIndex, this.getPlayerProxies?.(), this.getPlayerCertified?.());
     if (!pose) return;
     this.env.p = [pose.pos.x, pose.pos.y, pose.pos.z];
     this.env.v = [t.vel[0], t.vel[1], t.vel[2]];
@@ -546,7 +753,7 @@ export class DockingSystem {
     const out = [];
     if (this.docked) {
       const p = this.entityById(this.docked.targetId);
-      if (p) out.push({ id: p.id, name: p.short ?? p.name, role: 'parent' });
+      if (p && !(this.docked.portIndex === HANGAR.index && this.canGuide(p))) out.push({ id: p.id, name: p.short ?? p.name, role: 'parent' });
     }
     for (const e of this.getEntities()) {
       if (e.id === playerId) continue;
