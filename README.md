@@ -40,7 +40,8 @@ https://github.com/user-attachments/assets/db435506-11d0-4f17-b1e8-bef49da7807d
 | --- | --- |
 | `Enterprise-D-Flight-<版本>-mac-arm64.dmg` | macOS（Apple Silicon）安装镜像 |
 | `Enterprise-D-Flight-<版本>-mac-arm64.zip` | macOS 便携压缩包 |
-| `Enterprise-D-Flight-<版本>-win-x64-setup.exe` | Windows 安装包（由 GitHub Actions 构建） |
+| `Enterprise-D-Flight-<版本>-win-x64-setup.exe` | Windows 安装包（飞船包另放） |
+| `Enterprise-D-Flight-<版本>-win-x64-portable.zip` | Windows 免安装包（已包含飞船） |
 | `Enterprise-D-Flight-ships-<版本>.zip` | 独立飞船包（必须另外放置） |
 
 ### 1. 安装程序
@@ -49,11 +50,13 @@ https://github.com/user-attachments/assets/db435506-11d0-4f17-b1e8-bef49da7807d
   ```bash
   xattr -dr com.apple.quarantine "/Applications/Enterprise-D Flight.app"
   ```
-- **Windows**：运行 `...-setup.exe`，按向导安装。
+- **Windows 安装版**：运行 `...-setup.exe`，按向导安装。
+- **Windows 便携版**：把 `...-portable.zip` 完整解压到可写目录，双击里面的 `Enterprise-D Flight.exe`。不用另外安装飞船包，也不读取安装版存档。世界存档、飞船和设置保存在同目录的 `PortableData/`。迁移时关闭游戏并复制整个目录；别从压缩包里直接运行。
+- 有 Windows 源码环境时可执行 `npm ci`，再运行 `npm run dist:win:portable`，ZIP 在 `dist/`。
 
 ### 2. 放置飞船文件（重要）
 
-安装包**不包含**飞船文件。首次启动开始界面会提示“未找到飞船”，并显示当前飞船目录。
+**此步骤只适用于安装版。** 安装包不包含飞船文件。首次启动开始界面会提示“未找到飞船”，并显示当前飞船目录。
 
 1. 在开始界面点 **打开飞船文件夹**（或进入编辑器点「打开 ships/」）。
 2. 解压 `Enterprise-D-Flight-ships-<版本>.zip`，把里面的 **index.json 和各个飞船类文件夹** 直接放进这个目录。
@@ -114,6 +117,8 @@ ships/
 ---
 
 ## 快速按键
+
+飞行中按 **Esc** 打开居中的暂停菜单。进入「设置」可自定义飞行键位，调节总音量、航行声与音效，或恢复默认设置。数字键仍留给原操作菜单；如果星图或数字输入正在打开，Esc 会先关闭它。设置会在重启时保留。
 
 | 按键 | 功能 |
 | --- | --- |

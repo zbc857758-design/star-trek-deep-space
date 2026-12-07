@@ -102,13 +102,14 @@ function cardHtml(def, byId) {
  * 显示开始界面。返回选中的飞船配置。
  * auto：测试/命令行跳过的自动选择（传 id 或 true）。
  */
-export function presentStartScreen(defs, { auto = null } = {}) {
+export function presentStartScreen(defs, { auto = null, onExploration = null } = {}) {
   // 不再按“角色”筛选：每一艘飞船都可以驾驶，也不再限定为友军/敌军
   return new Promise((resolve) => {
     const root = document.getElementById('start-screen');
     const list = document.getElementById('ss-list');
     const hint = document.getElementById('ss-hint');
     const startBtn = document.getElementById('ss-start');
+    const explorationBtn = document.getElementById('ss-exploration');
     const editBtn = document.getElementById('ss-edit');
     const deleteBtn = document.getElementById('ss-delete');
     const newShipBtn = document.getElementById('ss-new-ship');
@@ -127,6 +128,12 @@ export function presentStartScreen(defs, { auto = null } = {}) {
     const worldCancelBtn = document.getElementById('ss-world-cancel');
     const worldApi = !!(window.shipAPI?.worldsList && window.shipAPI?.worldsCreate
       && window.shipAPI?.worldsActivate && window.shipAPI?.worldsRename);
+    const roomPanel = document.getElementById('ss-lan');
+    const roomAddress = document.getElementById('ss-lan-url');
+    const roomCode = document.getElementById('ss-lan-code');
+    const roomStatus = document.getElementById('ss-lan-status');
+    const roomButtons = Object.fromEntries(['host','join','solo'].map(id=>[id,document.getElementById('ss-lan-'+id)]));
+    let roomBusy = false, roomActive = false;
     let worlds = [];
     let activeWorldId = '';
     let shipsDir = '';
@@ -154,9 +161,16 @@ export function presentStartScreen(defs, { auto = null } = {}) {
     let byId = new Map(defs.map((d) => [d.id, d]));
 
     const syncButtons = () => {
-      startBtn.disabled = !selected?.playable;
-      editBtn.disabled = !selected;
-      deleteBtn.disabled = !selected;
+      startBtn.disabled = roomBusy || !selected?.playable;
+      if (explorationBtn) explorationBtn.disabled = roomBusy || roomActive
+        || !available.some(d => d.id === 'enterprise-d' && d.playable);
+      if (worldApi && worldSelect) worldSelect.disabled = roomBusy || roomActive || !worlds.length;
+      if (worldNewBtn) worldNewBtn.disabled = roomBusy || roomActive;
+      if (worldRenameBtn) worldRenameBtn.disabled = roomBusy || roomActive;
+      editBtn.disabled = roomBusy || roomActive || !selected;
+      deleteBtn.disabled = roomBusy || roomActive || !selected;
+      if (newShipBtn) newShipBtn.disabled = roomBusy || roomActive;
+      if (sceneEditorBtn) sceneEditorBtn.disabled = roomBusy || roomActive;
     };
 
     const render = () => {
@@ -204,8 +218,21 @@ export function presentStartScreen(defs, { auto = null } = {}) {
       syncButtons();
     };
 
-    const enter = () => {
-      if (!selected) return;
+    const enter = async () => {
+      if (!selected?.playable || roomBusy) return;
+      if (roomActive) {
+        roomBusy = true;
+        syncButtons();
+        let valid = false;
+        try { valid = await window.shipAPI.lanEnabled(); }
+        catch { /* keep the start screen open */ }
+        roomBusy = false;
+        if (!valid) {
+          roomStatus.textContent = '场景已变动，请返回单人再重新开房或加入。';
+          syncButtons();
+          return;
+        }
+      }
       root.style.display = 'none';
       window.removeEventListener('focus', onFocus);
       window.shipAPI?.focusWindow?.();
@@ -264,7 +291,7 @@ export function presentStartScreen(defs, { auto = null } = {}) {
         opt.selected = w.id === activeWorldId;
         worldSelect.appendChild(opt);
       }
-      worldSelect.disabled = !worlds.length;
+      worldSelect.disabled = roomBusy || roomActive || !worlds.length;
     }
 
     function openWorldPanel(mode) {
@@ -336,6 +363,60 @@ export function presentStartScreen(defs, { auto = null } = {}) {
     worldCopyBtn?.addEventListener('click', () => createWorld(true));
     worldNameSaveBtn?.addEventListener('click', renameWorld);
     worldCancelBtn?.addEventListener('click', () => worldCreate?.classList.add('hidden'));
+
+    if (roomPanel && window.shipAPI?.lanConfigure) {
+      roomPanel.hidden = false;
+      for (const [mode, button] of Object.entries(roomButtons)) button.addEventListener('click', async () => {
+        if (roomBusy || (roomActive && mode !== 'solo')) return;
+        roomBusy = true;
+        roomStatus.textContent = '正在准备联机…';
+        syncButtons();
+        for (const b of Object.values(roomButtons)) b.disabled = true;
+        try {
+          const result = await window.shipAPI.lanConfigure({mode,url:roomAddress.value.trim(),code:roomCode.value.trim().toLowerCase()});
+          if (!result?.ok) {
+            roomStatus.textContent = result?.error ?? '联机设置失败';
+          } else {
+            roomActive = mode !== 'solo';
+            if (mode === 'host') {
+              roomAddress.value = result.url;
+              roomCode.value = result.code;
+              roomStatus.textContent = '房间已开。把地址和口令填进本机另一窗口，双方各自选船出发。';
+            } else {
+              roomStatus.textContent = roomActive ? '已加入房间 · 选船出发' : '当前为单人模式';
+            }
+          }
+        } catch { roomStatus.textContent = '联机设置失败'; }
+        finally {
+          roomBusy = false;
+          roomButtons.host.disabled = roomButtons.join.disabled = roomActive;
+          roomButtons.solo.disabled = !roomActive;
+          syncButtons();
+        }
+      });
+      roomButtons.solo.disabled = true;
+    }
+
+    if (explorationBtn && onExploration && window.shipAPI?.explorationOpen) {
+      explorationBtn.hidden = false;
+      explorationBtn.addEventListener('click', async () => {
+        if (roomBusy || roomActive) return;
+        const d = available.find(ship=>ship.id === 'enterprise-d' && ship.playable);
+        if (!d) return;
+        roomBusy = true;
+        syncButtons();
+        try {
+          const opened = await window.shipAPI.explorationOpen();
+          if (!opened?.ok) { hint.textContent = opened?.error ?? '无法打开探索档'; return; }
+          onExploration(opened.state);
+          root.style.display = 'none';
+          window.removeEventListener('focus', onFocus);
+          window.shipAPI?.focusWindow?.();
+          resolve(d);
+        } catch { hint.textContent = '无法打开探索档'; }
+        finally { roomBusy = false; syncButtons(); }
+      });
+    }
 
     startBtn.addEventListener('click', enter);
     refreshBtn.addEventListener('click', refresh);

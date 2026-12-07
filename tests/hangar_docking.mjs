@@ -274,3 +274,35 @@ test('外泊位解除对接时，前方有舰体就保持停靠', () => {
   assert.equal(docking.isDocked,false);
   assert.deepEqual(env.p,end);
 });
+
+test('母舰放出子舰前检查整个离泊路径，堵住时保留原位和对接关系', () => {
+  const def = { id: 'carrier-audit', length_m: 100, dockingPorts: [
+    { position: [0, 0, 0], direction: [0, 0, 1], radius_m: 20 },
+  ] };
+  const controller = new FlightController(CONFIG);
+  const env = new PlanetFlight(controller, CONFIG);
+  env.p = [1e9, 0, 0];
+  env.v = [0, 0, 7];
+  const parent = { id: def.id, def, pos: env.p, vel: env.v, quat: controller.quaternion };
+  const pose = dockingPose(parent, 0, danube);
+  assert.ok(pose);
+  const start = pose.pos.toArray(), end = pose.pos.clone().addScaledVector(pose.portDir, 60).toArray();
+  const child = { id: 'child-audit', def: danube, pos: start.slice(), vel: env.v.slice(), quat: pose.quat.clone(),
+    dockedTo: { targetId: def.id, port: 0 } };
+  const blocker = { id: 'traffic-audit', pos: pose.pos.clone().addScaledVector(pose.portDir, 30).toArray(),
+    quat: pose.quat.clone(), def: { colliders: [{ type: 'obb', center: [0, 0, 0], halfExtents: [1, 1, 1] }] } };
+  const ships = [child,blocker], messages = [];
+  const docking = new DockingSystem({ env, controller, getPlayerDef: () => def, getEntities: () => ships,
+    onBanner: (msg) => messages.push(msg) });
+  const hit = sweepHull(start, end, pose.quat, danube.colliders, blocker);
+  assert.ok(hit && hit.t > 0 && hit.t < 1);
+  assert.equal(docking.undockChild(child.id), false);
+  assert.deepEqual(child.dockedTo, { targetId: def.id, port: 0 });
+  assert.deepEqual(child.pos, start);
+  assert.match(messages.at(-1), /traffic-audit/);
+  ships.pop();
+  assert.equal(docking.undockChild(child.id), true);
+  assert.equal(child.dockedTo, null);
+  assert.deepEqual(child.pos, end);
+  assert.deepEqual(child.vel, env.v);
+});

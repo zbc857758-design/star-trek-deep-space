@@ -334,6 +334,7 @@ export const CONFIG = {
     grid: 32,           // 每区块网格段数（32 → 33×33 顶点 + 裙边）
     workers: 4,
     chunkBudgetPerFrame: 48,
+    chunkPendingPerWorker: 6, // 乘 worker 数得到该天体全部未完成请求的上限（含待建几何）
     // 新选中区块每帧最多显现多少个（分批上传 GPU，避免一帧里几百个区块同时上传造成卡顿）
     chunkRevealPerFrame: 12,
     cacheMax: 1800,

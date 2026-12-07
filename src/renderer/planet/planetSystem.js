@@ -149,17 +149,18 @@ export class PlanetSystem {
     this.material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, side: DoubleSide });
     this.material.color.setScalar(1.25); // 贴图整体偏暗，提亮以保留细节
     this.cache = new Map();        // key -> Mesh
-    this.pending = new Map();      // key -> true
+    this.pending = new Map();      // key -> request ID，含已完成但待建几何的区块
     this.inQueue = [];             // worker 已完成、待主线程建几何的区块（分摊到多帧）
     this.selection = new Set();    // 当前帧需要的 key
     this.baseKeys = new Set();     // 常驻基础覆盖层（低级粗区块，内缩）
+    this.baseChunks = [];
     this.workers = [];
-    this.nextWorker = 0;
+    this.nextRequestId = 0;
     this.lastSelectAt = 0;
     this.frameCount = 0;
     this.chunkCount = 0;
     this.maxLevel = 0;
-    this.stats = { requested: 0, built: 0, evicted: 0 };
+    this.stats = { requested: 0, built: 0, evicted: 0, dropped: 0 };
     // 巡检用：LOD 选择 / 主线程建区块的单帧最大耗时（毫秒）
     this.perfSelMax = 0;
     this.perfDrainMax = 0;
@@ -213,7 +214,7 @@ export class PlanetSystem {
         for (let ix = 0; ix < n; ix++) {
           const key = chunkKey(f, bl, ix, iy);
           this.baseKeys.add(key);
-          this._request({ key, face: f, level: bl, ix, iy });
+          this.baseChunks.push({ key, face: f, level: bl, ix, iy });
         }
       }
     }
@@ -241,6 +242,7 @@ export class PlanetSystem {
     this.pending.clear();
     this.inQueue.length = 0;
     this.baseKeys.clear();
+    this.baseChunks.length = 0;
     this.selection.clear();
     this._sel = null;
     this.root.visible = false;
@@ -349,11 +351,12 @@ export class PlanetSystem {
 
   _request(chunk) {
     if (this.pending.has(chunk.key)) return;
-    this.pending.set(chunk.key, true);
-    const w = this.workers[this.nextWorker++ % this.workers.length];
+    const id = ++this.nextRequestId;
+    this.pending.set(chunk.key, id);
+    const w = this.workers[(id - 1) % this.workers.length];
     this.stats.requested++;
     w.postMessage({
-      id: chunk.key, key: chunk.key, face: chunk.face, level: chunk.level,
+      id, key: chunk.key, face: chunk.face, level: chunk.level,
       ix: chunk.ix, iy: chunk.iy,
       grid: this.baseKeys.has(chunk.key) ? (this.lodCfg.baseGrid ?? 64) : this.lodCfg.grid,
       uvTiles: this.profile.textures?.tilesPerFace ?? 2500,
@@ -365,7 +368,23 @@ export class PlanetSystem {
     });
   }
 
+  _wantsChunk(key) {
+    return this.baseKeys.has(key) || this.selection.has(key);
+  }
+
+  _dropChunk(key) {
+    this.pending.delete(key);
+    this.stats.dropped++;
+  }
+
   _onChunk(data) {
+    // 不提前取消已分派的任务，否则旧活仍在 worker 内排队，等于绕过上限。
+    // 旧 worker、过期请求或重复回复不能抢占同 key 的新任务。
+    if (!this.pending.has(data.key) || this.pending.get(data.key) !== data.id) return;
+    if (!this._wantsChunk(data.key)) {
+      this._dropChunk(data.key);
+      return;
+    }
     this.inQueue.push(data);
   }
 
@@ -397,7 +416,13 @@ export class PlanetSystem {
     let n = 0;
     const deadline = performance.now() + ms;
     while (this.inQueue.length && n < cap && performance.now() < deadline) {
-      this._buildChunk(this.inQueue.shift());
+      const data = this.inQueue.shift();
+      if (this.pending.get(data.key) !== data.id) continue;
+      if (!this._wantsChunk(data.key)) {
+        this._dropChunk(data.key);
+        continue;
+      }
+      this._buildChunk(data);
       n++;
     }
   }
@@ -416,10 +441,6 @@ export class PlanetSystem {
   update(camWorldPos, camForward) {
     if (!this.started || !this.workers.length) { this.root.visible = false; return; }
     this.root.visible = true;
-    // 主线程建区块限时（接近段/传送后 worker 会集中返回，分摊到多帧）
-    const tDrain = performance.now();
-    this._drainQueue(this.lodCfg.chunkBuildMsPerFrame ?? 3.5, 10);
-    this.perfDrainMax = Math.max(this.perfDrainMax, performance.now() - tDrain);
     // 相机相对渲染：本星球局部坐标 = 世界 - 星球中心 - 相机
     const cam = [
       camWorldPos.x - this.center[0], camWorldPos.y - this.center[1], camWorldPos.z - this.center[2],
@@ -442,14 +463,25 @@ export class PlanetSystem {
       this.chunkCount = sel.chunks.length;
     }
 
-    // 请求缺失区块（限频选择后配额可小一些，避免单帧生成过多区块造成卡顿）
-    let budget = this.lodCfg.chunkBudgetPerFrame ?? 48;
-    const missing = sel.chunks
-      .filter(c => !this.cache.has(c.key) && !this.pending.has(c.key))
-      .sort((a, b) => (a.dist ?? 0) - (b.dist ?? 0));
-    for (const c of missing) {
-      if (budget-- <= 0) break;
+    // 先更新相机需求再处理返回结果，避免为刚离开视野的细节块建几何。
+    // 主线程建区块限时（接近段/传送后 worker 会集中返回，分摊到多帧）
+    const tDrain = performance.now();
+    this._drainQueue(this.lodCfg.chunkBuildMsPerFrame ?? 3.5, 10);
+    this.perfDrainMax = Math.max(this.perfDrainMax, performance.now() - tDrain);
+
+    // 同一配额涵盖 worker 内任务、传输和待建几何；底层覆盖优先且不受相机裁切。
+    const maxPending = this.workers.length * (this.lodCfg.chunkPendingPerWorker ?? 6);
+    let budget = Math.min(this.lodCfg.chunkBudgetPerFrame ?? 48, maxPending - this.pending.size);
+    const missing = (c) => !this.cache.has(c.key) && !this.pending.has(c.key);
+    for (const c of this.baseChunks) {
+      if (budget <= 0) break;
+      if (!missing(c)) continue;
       this._request(c);
+      budget--;
+    }
+    if (budget > 0) {
+      const details = sel.chunks.filter(missing).sort((a, b) => (a.dist ?? 0) - (b.dist ?? 0));
+      for (const c of details.slice(0, budget)) this._request(c);
     }
 
     // 定位（相机相对）：所有缓存区块都要更新位置，否则过渡期保留的旧区块会随相机漂移
@@ -515,7 +547,7 @@ export class PlanetSystem {
       const levels = {};
       for (const c of sel.chunks) levels[c.level] = (levels[c.level] || 0) + 1;
       console.log('PLANET_DBG ' + JSON.stringify({
-        sel: sel.chunks.length, cache: this.cache.size, visible: vis, pending: this.pending.size,
+        sel: sel.chunks.length, cache: this.cache.size, visible: vis, pending: this.pending.size, dropped: this.stats.dropped,
         level: sel.maxLevel, levels, camAlt: Math.round(Math.hypot(cam[0], cam[1], cam[2]) - this.R),
         camFwd: camForward ? camForward.map(v => +v.toFixed(3)) : null,
         cam: cam.map(v => Math.round(v)),

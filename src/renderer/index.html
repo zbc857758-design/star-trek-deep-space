@@ -38,28 +38,52 @@
   .ops-hint { color: var(--accent); white-space: nowrap; flex: none; }
   #ops-foot { margin-left: auto; color: rgba(124, 147, 170, 0.7); font-size: 9.5px; padding-left: 12px; flex: none; }
   #hud-msg {
-    position: absolute; top: 100%; left: 12px; margin-top: 4px; padding: 4px 9px;
+    position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 8px; padding: 5px 12px; max-width: calc(100vw - 2rem); white-space: normal; text-align: center;
     background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
     font: 10px ui-monospace, Menlo, monospace; color: var(--warn); display: none;
   }
 
-  /* 左上角：菜单下方的紧凑实时信息（信息栏在左，菜单不在左） */
+  /* 航行与舰况集中在视线下缘，保留中央飞船和瞄具空间。 */
   #ops-col {
-    position: fixed; top: 36px; left: 10px; width: 224px; z-index: 3;
-    display: flex; flex-direction: column; gap: 8px;
+    --hud-accent: #89e4ef; --hud-muted: #9fbac9;
+    position: fixed; bottom: clamp(11px, 3vh, 25px); left: 50%; transform: translateX(-50%);
+    width: min(59rem, calc(100% - 2rem)); z-index: 3;
+    display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px;
     pointer-events: none; user-select: none;
+    font: 11px/1.35 ui-monospace, "SF Mono", Menlo, monospace;
   }
-  #ops-info, #target-panel {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  .hud-bank {
+    min-width: 0; padding: 8px 12px 9px;
+    border: 1px solid #83cce835; border-top: 1px solid #95e6f58a;
+    background: linear-gradient(130deg, #0a1a26ea, #06121ed1);
+    position: relative;
   }
-
-  /* 紧凑实时信息 */
-  #ops-info { width: 224px; padding: 8px 10px; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px;
-    font: 10.5px/1.55 ui-monospace, Menlo, monospace; }
-  #ops-info .k { color: var(--dim); }
-  #ops-info .v { text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  #ops-info .v.hi { color: var(--accent); }
+  .hud-bank::before { content: ""; position: absolute; top: -1px; left: 0; width: 24px; height: 2px; background: var(--hud-accent); }
+  .hud-bank-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: #d6f5fb; font-weight: 650; }
+  .hud-bank-head small { color: var(--hud-accent); font-size: 9px; letter-spacing: .17em; }
+  .hud-bank-head::after { content: ""; flex: 1; border-top: 1px solid #83cce82c; }
+  .hud-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px 11px; }
+  .hud-metric { min-width: 0; border-left: 1px solid #83cce837; padding-left: 6px; }
+  .hud-metric .k { display: block; color: var(--hud-muted); font-size: 9px; }
+  .hud-metric .v { display: block; color: #e4f8ff; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .hud-metric.hud-feature .v { color: var(--hud-accent); font-weight: 700; font-size: clamp(12px, 1.4vw, 17px); }
+  .hud-health .v { color: #aadffb; }
+  .hud-wide { grid-column: span 2; }
+  #target-panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 7px;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  @media (max-width: 620px) {
+    #ops-col { width: calc(100% - 18px); gap: 5px; }
+    .hud-bank { padding: 5px 6px 6px; }
+    .hud-grid { gap: 4px; }
+    .hud-metric { padding-left: 4px; }
+    .hud-bank-head { gap: 5px; margin-bottom: 4px; }
+  }
+  @media (max-width: 410px) {
+    #ops-col { grid-template-columns: 1fr; }
+    .hud-bank-head small { display: none; }
+  }
   /* 星图（形态与功能保持不变，仅入口按钮移到菜单栏右端） */
   #starmap-btn {
     position: static; padding: 2px 5px; cursor: pointer; display: flex; align-items: center;
@@ -242,8 +266,64 @@
   .ss-actions button.danger { color: #ff9b8a; border-color: rgba(255, 120, 90, 0.35); }
   .ss-actions button.danger:hover { border-color: #ff9b8a; background: rgba(255, 120, 90, 0.1); }
   .ss-actions button:disabled { opacity: .35; cursor: not-allowed; }
+  .ss-lan { margin-top: 10px; font-size: 12px; color: var(--dim); }
+  .ss-lan summary { cursor: pointer; color: var(--accent); }
+  .ss-lan input { color: var(--ink, #eef7ff); background: #091625; border: 1px solid var(--line);
+    border-radius: 4px; padding: 5px 8px; max-width: 100%; }
+  #ss-lan-status { display: block; padding-top: 5px; }
+  #starmap-crew { color: #72e7ed; margin: 5px 0; font: 11px ui-monospace, monospace; }
+  #starmap-crew button { margin-inline-start: 6px; }
+  #exp-panel { position: fixed; inset: auto 12px 106px auto; z-index: 6;
+    width: min(310px, 90vw); padding: 10px; background: #091625e8; border: 1px solid var(--line); }
+  #exp-panel output { display: block; margin-top: 8px; min-height: 2em; }
+  #exp-panel button { margin: 2px 4px 2px 0; }
   .ss-hint { margin-top: 10px; font: 10.5px ui-monospace, Menlo, monospace; color: var(--dim); }
   .ss-empty { padding: 26px; text-align: center; color: var(--dim); line-height: 1.8; }
+  #pause-menu {
+    --p-accent: #88e7ee; --p-muted: #a6c2d0;
+    box-sizing: border-box; color: #e8f7fc;
+    background: linear-gradient(143deg,#102632f8,#081723fa 53%,#0a1b2afc);
+    border: 1px solid #4d8498; border-top: 2px solid #78cbd5;
+    border-radius: 5px; width: min(43rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem); padding: 1.25rem 1.45rem;
+    overflow: auto; color-scheme: dark; scrollbar-width: thin; scrollbar-color: #436d80 #0b1c29;
+    box-shadow: 0 22px 75px #030913bb;
+  }
+  #pause-menu:not([open]), #pause-menu [hidden] { display: none; }
+  #pause-menu::backdrop { background: #040a13b0; backdrop-filter: blur(5px); }
+  #pause-menu :is(p, h1, h2) { margin: 0; }
+  #pause-menu h1 { font-size: 1.7rem; font-weight: 660; }
+  #pause-menu h2 { font-size: 1rem; font-weight: 600; }
+  .pause-header { display: flex; align-items: end; justify-content: space-between; gap: 1rem; padding-bottom: .85rem; border-bottom: 1px solid #4f839a52; margin-bottom: .9rem; }
+  .pause-header p { color: var(--p-accent); font: .65rem ui-monospace,Menlo,monospace; letter-spacing: .16em; margin-bottom: .4rem !important; }
+  .pause-header small { color: var(--p-muted); font: .67rem ui-monospace,Menlo,monospace; white-space: nowrap; }
+  .pause-home { display: grid; gap: .6rem; max-width: 17rem; margin: 1.25rem auto .35rem; text-align: center; }
+  .pause-home small { color: var(--p-muted); margin-top: .35rem; }
+  #pause-menu button {
+    color: #e8f7fc; background: #102935; border: 1px solid #447484;
+    border-radius: 3px; padding: .52rem .88rem; font: inherit; cursor: pointer;
+  }
+  #pause-menu button:hover { background: #1c4150; border-color: var(--p-accent); }
+  #pause-menu button:focus-visible, #pause-menu input:focus-visible { outline: 2px solid var(--p-accent); outline-offset: 2px; }
+  #pause-menu .pause-primary { color: #071b25; background: #8ce4e9; border-color: #9ef3f5; font-weight: 700; }
+  #pause-menu .pause-primary:hover { background: #a0f3f2; }
+  .pause-actions { display: flex; justify-content: space-between; gap: .5rem; }
+  .pause-section { border-top: 1px solid #47798c60; padding-top: .75rem; margin-top: .9rem; }
+  .pause-section h2 { display: flex; align-items: center; gap: .55rem; }
+  .pause-section h2 span { color: var(--p-accent); border: 1px solid #47798c85; padding: .12rem .3rem; font: .7rem ui-monospace,Menlo,monospace; }
+  .pause-section p, .pause-status { color: var(--p-muted); font-size: .82rem; }
+  .pause-section p { margin-top: .35rem !important; }
+  .pause-section label { display: grid; grid-template-columns: minmax(7rem, auto) 1fr 2.7rem; align-items: center; gap: .65rem; font-size: .9rem; margin-top: .5rem; }
+  .pause-section input[type=range] { accent-color: var(--p-accent); width: 100%; min-width: 0; }
+  .pause-section output { text-align: right; font-variant-numeric: tabular-nums; color: var(--p-accent); }
+  .pause-key-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .28rem .85rem; margin-top: .6rem; max-height: min(36vh,16rem); overflow: auto; padding: .2rem .4rem .2rem .1rem; scrollbar-width: thin; scrollbar-color: #436d80 #0b1c29; }
+  .pause-key-row { display: flex; justify-content: space-between; align-items: center; gap: .4rem; font-size: .85rem; min-width: 0; border-bottom: 1px solid #47798c44; padding-bottom: .22rem; }
+  .pause-key-row button { padding: .27rem .5rem !important; min-width: 3.5rem; text-align: center; }
+  #pause-menu .pause-status { margin-top: .6rem; min-height: 1.1rem; }
+  @media (max-width: 30rem) {
+    #pause-menu { padding: .85rem; }
+    .pause-key-list { grid-template-columns: 1fr; }
+  }
 </style>
 <script type="importmap">
 {
@@ -274,21 +354,28 @@
     </button>
   </div>
 
-  <!-- 左上角：菜单下方的紧凑实时信息（信息栏在左，菜单不在左） -->
-  <div id="ops-col">
-    <div id="ops-info">
-      <div class="k">速度</div><div class="v" id="hud-speed">0 m/s</div>
-      <div class="k">高度</div><div class="v" id="hud-alt">0 m</div>
-      <div class="k">对地垂直</div><div class="v" id="hud-vspeed">0.0 m/s</div>
-      <div class="k">推进</div><div class="v hi" id="hud-throttle">滑行</div>
-      <div class="k">曲速</div><div class="v hi" id="hud-warp">关闭</div>
-      <div class="k">武器</div><div class="v"><span id="wp-state">STANDBY</span> · <span id="wp-phaser-text">就绪</span></div>
-      <div class="k">护盾</div><div class="v" id="hud-shield">10000 / 10000</div>
-      <div class="k">舰体</div><div class="v" id="hud-hull">10000 / 10000</div>
-      <div class="k">鱼雷</div><div class="v" id="wp-torp-text">5/5</div>
-      <div class="k">脉冲</div><div class="v" id="hud-pulse">就绪</div>
-      <div class="k">时间</div><div class="v" id="hud-time">1×</div>
-    </div>
+  <div id="ops-col" aria-label="飞行仪表">
+    <section id="ops-info" class="hud-bank" aria-label="航行">
+      <div class="hud-bank-head">航行 <small>FLIGHT</small></div>
+      <div class="hud-grid">
+        <div class="hud-metric hud-feature"><span class="k">航速</span><span class="v" id="hud-speed">0 m/s</span></div>
+        <div class="hud-metric hud-feature"><span class="k">高度</span><span class="v" id="hud-alt">0 m</span></div>
+        <div class="hud-metric hud-feature"><span class="k">曲速</span><span class="v" id="hud-warp">关闭</span></div>
+        <div class="hud-metric"><span class="k">对地垂直</span><span class="v" id="hud-vspeed">0.0 m/s</span></div>
+        <div class="hud-metric"><span class="k">推进</span><span class="v" id="hud-throttle">滑行</span></div>
+        <div class="hud-metric"><span class="k">时间倍率</span><span class="v" id="hud-time">1×</span></div>
+      </div>
+    </section>
+    <section class="hud-bank" aria-label="舰况">
+      <div class="hud-bank-head">舰况 <small>SHIP SYS</small></div>
+      <div class="hud-grid">
+        <div class="hud-metric hud-health"><span class="k">护盾</span><span class="v" id="hud-shield">10000 / 10000</span></div>
+        <div class="hud-metric hud-health"><span class="k">舰体</span><span class="v" id="hud-hull">10000 / 10000</span></div>
+        <div class="hud-metric"><span class="k">脉冲</span><span class="v" id="hud-pulse">就绪</span></div>
+        <div class="hud-metric hud-wide"><span class="k">武器</span><span class="v"><span id="wp-state">STANDBY</span> · <span id="wp-phaser-text">就绪</span></span></div>
+        <div class="hud-metric"><span class="k">鱼雷</span><span class="v" id="wp-torp-text">5/5</span></div>
+      </div>
+    </section>
   </div>
 
   <!-- 锁定 UI：三段短圆弧（圆头），延长可拼成一整圆；仅悬停待锁定阶段显示 -->
@@ -337,14 +424,34 @@
       <div class="ss-list" id="ss-list"></div>
       <div class="ss-actions">
         <button id="ss-start" class="primary" disabled>进入舰桥</button>
+        <button id="ss-exploration" type="button" hidden>银河探索 · 训练远征</button>
         <button id="ss-edit" disabled>编辑飞船</button>
         <button id="ss-delete" class="danger" disabled>删除飞船</button>
         <button id="ss-open-ships">打开飞船文件夹</button>
         <button id="ss-refresh">刷新列表</button>
       </div>
+      <details class="ss-lan" id="ss-lan" hidden>
+        <summary>本地联机</summary>
+        <div class="ss-world">
+          <input id="ss-lan-url" type="url" maxlength="80" aria-label="房间地址" placeholder="http://127.0.0.1:端口" spellcheck="false">
+          <input id="ss-lan-code" maxlength="24" aria-label="房间口令" placeholder="房间口令" spellcheck="false" autocomplete="off">
+          <button id="ss-lan-host" type="button">开本机房间</button>
+          <button id="ss-lan-join" type="button">加入房间</button>
+          <button id="ss-lan-solo" type="button">返回单人</button>
+        </div>
+        <output id="ss-lan-status" aria-live="polite">选同一场景，开房或加入后正常选船出发。</output>
+      </details>
       <div class="ss-hint" id="ss-hint">读取 ships/ 飞船文件夹…</div>
     </div>
   </div>
+
+  <details id="exp-panel" hidden open>
+    <summary>星舰科研 · 月球训练远征</summary>
+    <p id="exp-objective"></p>
+    <button id="exp-course" type="button">设置航线</button>
+    <button id="exp-action" type="button">开始扫描</button>
+    <output id="exp-feedback" aria-live="polite"></output>
+  </details>
 
   <!-- 右上角星图 -->
   <div id="starmap" class="hidden">
@@ -377,8 +484,35 @@
       </div>
       <div id="sm-ships" class="sm-ships hidden"></div>
     </div>
+    <div id="starmap-crew" hidden></div>
     <div id="starmap-status">未选择目标</div>
   </div>
+  <dialog id="pause-menu" aria-labelledby="pause-title">
+    <header class="pause-header">
+      <div><p>STAR TREK · DEEP SPACE</p><h1 id="pause-title">已暂停</h1></div>
+      <small>舰桥终端</small>
+    </header>
+    <section data-view="home" class="pause-home">
+      <button type="button" data-resume class="pause-primary">继续游戏</button>
+      <button type="button" data-settings>设置</button>
+      <small><kbd>Esc</kbd> 返回游戏</small>
+    </section>
+    <section data-view="settings" class="pause-settings" hidden>
+      <div class="pause-actions"><button type="button" data-back>返回</button><button type="button" data-reset>恢复默认</button></div>
+      <section aria-label="音量" class="pause-section">
+        <h2><span aria-hidden="true">01</span> 音量</h2>
+        <label>总音量 <input type="range" min="0" max="100" step="1" data-volume="master"><output></output></label>
+        <label>飞行音效 <input type="range" min="0" max="100" step="1" data-volume="flight"><output></output></label>
+        <label>战斗与界面音效 <input type="range" min="0" max="100" step="1" data-volume="effects"><output></output></label>
+      </section>
+      <section aria-label="键位" class="pause-section">
+        <h2><span aria-hidden="true">02</span> 键位</h2>
+        <p>点按当前键位，再按下新键。数字键留给操作菜单。</p>
+        <div data-key-list class="pause-key-list"></div>
+      </section>
+      <p role="status" class="pause-status" aria-live="polite"></p>
+    </section>
+  </dialog>
   <script type="module" src="app://bundle/src/renderer/main.js"></script>
 </body>
 </html>

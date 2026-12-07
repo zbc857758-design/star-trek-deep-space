@@ -2,13 +2,18 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('shipAPI', {
+  explorationOpen: () => ipcRenderer.invoke('exploration:open'),
+  explorationCommand: (action, p) => ipcRenderer.invoke('exploration:command', action, p),
+  lanConfigure: options => ipcRenderer.invoke('lan:configure', options),
+  lanEnabled: () => ipcRenderer.invoke('lan:enabled'),
+  lanState: payload => ipcRenderer.invoke('lan:state', payload),
   listShips: () => ipcRenderer.invoke('ships:list'),
   listClasses: () => ipcRenderer.invoke('ships:list-classes'),
   readClass: (classId) => ipcRenderer.invoke('ships:read-class', classId),
   saveClass: (payload) => ipcRenderer.invoke('ships:save-class', payload),
-  saveInstance: (instance) => ipcRenderer.invoke('ships:save-instance', instance),
+  saveInstance: (instance, worldId) => ipcRenderer.invoke('ships:save-instance', instance, worldId),
   deleteClass: (classId) => ipcRenderer.invoke('ships:delete-class', classId),
-  deleteInstance: (id) => ipcRenderer.invoke('ships:delete-instance', id),
+  deleteInstance: (id, worldId) => ipcRenderer.invoke('ships:delete-instance', id, worldId),
   pickFile: (options) => ipcRenderer.invoke('dialog:pick-file', options || {}),
   readFile: (filePath) => ipcRenderer.invoke('file:read', filePath),
   openEditor: (classId) => ipcRenderer.invoke('editor:open', classId || null),

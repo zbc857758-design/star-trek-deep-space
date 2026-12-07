@@ -213,7 +213,7 @@ export class DockingSystem {
     this.ap = null;
     this.targetId = null;
     this.myPortIndex = null;
-    this.dockMyPortIndex = null;
+    this.dockMyPortIndex = rel?.myPortIndex ?? null;
   }
 
   /** 恢复场景停靠关系。找不到指定泊位时拒绝，不能偷偷改用别的泊位。 */
@@ -499,15 +499,24 @@ export class DockingSystem {
       id: me, def: this.getPlayerDef(),
       pos: this.env.p, vel: this.env.v, quat: this.controller.quaternion,
     };
-    const pose = dockingPose(parent, child.dockedTo.port ?? 0, child.def, null, child.metrics?.collisionProxies);
+    const pose = dockingPose(parent, child.dockedTo.port ?? 0, child.def, child.dockedTo.myPort ?? null, child.metrics?.collisionProxies);
     if (child.dockedTo.port === HANGAR.index && classOf(parent.def) === 'earth-space-dock') {
       this.onBanner?.('请切换到 Danube 后使用机库引导退出');
       return false;
     }
+    const release = pose?.pos.clone().addScaledVector(pose.portDir, 60);
+    if (release) {
+      const proxies = child.metrics?.collisionProxies ?? child.def.colliders;
+      const blocker = this.findBerthBlocker(child.pos, release.toArray(), pose.quat, proxies, child.id, me);
+      if (blocker) {
+        this.onBanner?.(`子舰离泊路线被阻挡 · ${blocker.short ?? blocker.name ?? blocker.id} · 保持停靠`);
+        return false;
+      }
+    }
     child.dockedTo = null;
-    if (pose) {
+    if (release) {
       // 与子舰侧解除一致：沿口外向平移 60 m，速度与母舰完全同步
-      const p = pose.pos.clone().addScaledVector(pose.portDir, 60);
+      const p = release;
       child.pos = [p.x, p.y, p.z];
       child.vel = [parent.vel[0], parent.vel[1], parent.vel[2]];
       child.quat.copy(pose.quat);
