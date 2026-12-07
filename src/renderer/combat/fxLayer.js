@@ -19,6 +19,7 @@ export class FxLayer {
     this.scene = new Scene();
     this.rt = new RenderTarget(1, 1, { type: HalfFloatType });
     this._proxies = [];
+    this._proxySet = new Set();
     this._depthOnly = new MeshBasicMaterial({ colorWrite: false });
 
     const fxTex = texture(this.rt.texture);
@@ -51,6 +52,7 @@ export class FxLayer {
         proxy.frustumCulled = false;
         this.scene.add(proxy);
         this._proxies.push({ proxy, source: o });
+        this._proxySet.add(proxy);
       }
       for (const c of o.children) walk(c);
     };
@@ -61,15 +63,12 @@ export class FxLayer {
   clearHullProxies() {
     for (const p of this._proxies) this.scene.remove(p.proxy);
     this._proxies.length = 0;
+    this._proxySet.clear();
   }
 
   /** 特效场景里是否有任何可见内容（深度代理不算）；没有就整帧跳过 bloom 合成 */
   hasActiveContent() {
-    const proxySet = this._proxySet ?? (this._proxySet = new Set());
-    if (proxySet.size !== this._proxies.length) {
-      proxySet.clear();
-      for (const p of this._proxies) proxySet.add(p.proxy);
-    }
+    const proxySet = this._proxySet;
     const visit = (o) => {
       if (!o.visible) return false;
       if ((o.isMesh || o.isSprite || o.isPoints || o.isLine) && !proxySet.has(o)) return true;
