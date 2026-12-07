@@ -2622,7 +2622,6 @@ function frame(now) {
     if (s.metrics?.corridorCertified) {
       s.collisionPrevQuat ??= new Quaternion();
       s.collisionPrevQuat.copy(s.quat);
-      s.collisionPrevVel = s.vel.slice();
     }
   }
   // Keep the displayed selection at the constrained rate. Do not silently
@@ -2637,12 +2636,22 @@ function frame(now) {
     acc -= DT;
     steps++;
   }
+  const simElapsed = env.time - simStart;
+  if (simElapsed > 0) {
+    for (const s of aiShips) {
+      if (!s.metrics?.corridorCertified) continue;
+      const prev = s.guidanceSample ??= {quat:new Quaternion(),vel:[0,0,0],dt:0};
+      prev.quat.copy(s.quat);
+      prev.vel[0] = s.vel[0]; prev.vel[1] = s.vel[1]; prev.vel[2] = s.vel[2];
+      prev.dt = simElapsed;
+    }
+  }
   perfAccum(pAcc, 'physics');
 
   // AI 世界位姿 → 曲速伴飞跟随 → 停靠跟随（玩家）→ 停靠链（AI）→ 相机
   updateAiPoses(env.time);
   autopilot.postUpdate();
-  docking.syncGuide(env.time - simStart);
+  docking.syncGuide(simElapsed);
   docking.syncDocked();
   resolveDockedPoses();
   resolvePlayerHull(hullStart);

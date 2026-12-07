@@ -13,7 +13,7 @@ import { dockingPose, DockingSystem } from '../src/renderer/docking.js';
 const load = (id) => JSON.parse(readFileSync(new URL(`../ships/${id}/ship.json`, import.meta.url), 'utf8'));
 const danube = load('danube'), spacedock = load('earth-space-dock');
 
-function setup({ moving = false, stationCertified = true, playerCertified = true, fromBack = false } = {}) {
+function setup({ moving = false, stationCertified = true, playerCertified = true, fromBack = false, jitter = false } = {}) {
   const station = { id: spacedock.id, def: spacedock, pos: [1e9,0,0], quat: new Quaternion(),
     vel: [0,0,moving ? 7600 : 0], metrics: { corridorCertified: stationCertified } };
   const ctrl = new FlightController(CONFIG);
@@ -30,20 +30,27 @@ function setup({ moving = false, stationCertified = true, playerCertified = true
   }
   env.v = station.vel.slice();
   const dt = 0.05, radius = 6.8e6;
-  let omega = moving ? 7600/radius : 0, time = 0;
+  let omega = moving ? 7600/radius : 0, time = 0, acc = 0, frame = 0;
   function tick() {
-    docking.updateApproach(dt);
+    const raw = jitter ? [0.005,0.1,0.004,0.035,0.015][frame++%5] : dt;
+    docking.updateApproach(raw);
     const start = env.p.slice();
     station.collisionPrev = station.pos.slice();
     station.collisionPrevQuat = station.quat.clone();
-    station.collisionPrevVel = station.vel.slice();
-    env.step(dt);
-    time += dt;
+    const before = env.time;
+    if (jitter) {
+      const fixed = CONFIG.sim.fixedStep_s;
+      acc += raw;
+      for (let i=0;acc>=fixed && i<8;i++,acc-=fixed) env.advance(fixed,1);
+    } else env.step(dt);
+    const elapsed = env.time-before;
+    if (elapsed>0) station.guidanceSample = {quat:station.collisionPrevQuat.clone(),vel:station.vel.slice(),dt:elapsed};
+    time += elapsed;
     const angle = omega*time;
     station.pos = [1e9 + radius*(Math.cos(angle)-1), 0, radius*Math.sin(angle)];
     station.vel = [-Math.sin(angle)*omega*radius,0,Math.cos(angle)*omega*radius];
     station.quat.setFromAxisAngle(new Vector3(0,1,0), -angle);
-    docking.syncGuide(dt);
+    docking.syncGuide(elapsed);
     docking.syncDocked();
     if (!docking.isDocked) {
       const safe = docking.insideCertifiedGuide(station, start, env.p);
@@ -170,4 +177,29 @@ test('hangar guide stays still on a render frame with no physics ticks', () => {
   docking.syncGuide(1/600);
   assert.ok(docking.guide.s > s);
   assert.ok(docking.guide.s - s <= HANGAR.speed / 600 + 1e-9);
+});
+
+test('orbital guidance uses the station sample interval, not the next render interval',()=>{
+  function command(nextFrameDt) {
+    const {station,env,docking} = setup({moving:true});
+    // Last physics frame advanced by 100 ms; upcoming render could take 5 ms.
+    station.collisionPrevQuat = station.quat.clone().setFromAxisAngle(new Vector3(0,1,0),0.00012);
+    station.collisionPrevVel = [-0.88,0,7600];
+    station.guidanceSample = {quat:station.collisionPrevQuat,vel:station.collisionPrevVel,dt:0.1};
+    assert.ok(docking.start(station.id,HANGAR.index));
+    docking.updateApproach(nextFrameDt);
+    return new Vector3(...env.autoVel);
+  }
+  const commandDifference = command(0.1).distanceTo(command(0.005));
+  assert.ok(commandDifference < 1e-6, `Frame cadence changed guidance by ${commandDifference.toFixed(2)} m/s`);
+});
+
+test('irregular render frames and zero-step frames still permit a moving-station round trip',()=>{
+  const {station,docking,tick} = setup({moving:true,fromBack:true,jitter:true});
+  assert.ok(docking.start(station.id,HANGAR.index));
+  for (let i=0;i<7600 && !docking.isDocked;i++) tick();
+  assert.ok(docking.isDocked,JSON.stringify({guide:docking.guide,ap:docking.ap,last:docking.last}));
+  assert.ok(docking.undock());
+  for (let i=0;i<7600 && docking.guide;i++) tick();
+  assert.equal(docking.mode,'idle');
 });

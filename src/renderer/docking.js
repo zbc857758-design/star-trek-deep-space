@@ -602,16 +602,17 @@ export class DockingSystem {
     this.controller.aimAttitude(aim, pose.up, turn, pose.forward);
     const tvel = t.vel;
     const spinVelocity = new Vector3();
-    if (pose.guided && dt > 0 && t.collisionPrevQuat) {
+    const sample = t.guidanceSample;
+    if (pose.guided && sample?.dt > 0) {
+      // This delta belongs to the previous physics interval, not the next
+      // render frame. Keep the last physical sample even across zero-step frames.
       const offset = guidancePoint.clone().sub(new Vector3(...t.pos));
-      const prevOffset = offset.clone().applyQuaternion(t.quat.clone().invert()).applyQuaternion(t.collisionPrevQuat);
-      spinVelocity.copy(offset).sub(prevOffset).multiplyScalar(1 / dt);
+      const prevOffset = offset.clone().applyQuaternion(t.quat.clone().invert()).applyQuaternion(sample.quat);
+      spinVelocity.copy(offset).sub(prevOffset).multiplyScalar(1 / sample.dt);
       // The physical velocity servo otherwise lags orbital acceleration, which
       // can leave the Danube several metres off the surveyed entry axis.
-      if (t.collisionPrevVel) {
-        const tau = this.env.cfg?.impulse?.autoTau_s ?? 0.45;
-        spinVelocity.addScaledVector(new Vector3(...t.vel).sub(new Vector3(...t.collisionPrevVel)), tau / dt);
-      }
+      const tau = this.env.cfg?.impulse?.autoTau_s ?? 0.45;
+      spinVelocity.addScaledVector(new Vector3(...t.vel).sub(new Vector3(...sample.vel)), tau / sample.dt);
     }
     this.env.autoVel = [
       tvel[0] + velDir.x * speed + spinVelocity.x,
