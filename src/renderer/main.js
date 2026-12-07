@@ -136,28 +136,36 @@ async function createRenderer() {
     // 本机 Chromium 不支持 adapter 的 featureLevel:'compatibility'（three r187 默认请求），
     // 因此自行创建 adapter/device 并注入，避免 WebGPU 被误判不可用。
     let device = null;
-    if (navigator.gpu) {
+    const forceWebGL = new URLSearchParams(location.search).has('webgl');
+    if (!forceWebGL && navigator.gpu) {
       const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (adapter) {
         try { device = await adapter.requestDevice(); } catch (e) { console.warn('requestDevice 失败', e); }
       }
       console.log('GPU_DIAG ' + JSON.stringify({ gpu: true, adapter: !!adapter, device: !!device, secure: isSecureContext }));
     } else {
-      console.log('GPU_DIAG ' + JSON.stringify({ gpu: false, secure: isSecureContext }));
+      console.log('GPU_DIAG ' + JSON.stringify({ gpu: Boolean(navigator.gpu), forceWebGL, secure: isSecureContext }));
     }
-    // reversedDepthBuffer 必须作为构造参数传入（只读属性，渲染管线在 init 时据此配置）
+    // Three r187 disables log depth if reversed depth survives backend init.
+    // If WebGL2 has no EXT_clip_control, keep log depth instead of silently
+    // using ordinary depth with the scene's 0.5 m–1e9 m clipping range.
+    const depth = { reversedDepthBuffer: true, logarithmicDepthBuffer: true };
     renderer = device
-      ? new WebGPURenderer({ canvas, antialias: true, device, reversedDepthBuffer: true })
-      : new WebGPURenderer({ canvas, antialias: true, forceWebGL: true, reversedDepthBuffer: true });
+      ? new WebGPURenderer({ canvas, antialias: true, device, ...depth })
+      : new WebGPURenderer({ canvas, antialias: true, forceWebGL: true, ...depth });
     await renderer.init();
     backendName = renderer.backend?.isWebGPUBackend ? 'WebGPU' : 'WebGL2(fallback)';
   } catch (err) {
     console.warn('WebGPU 初始化失败，回退 WebGL2：', err?.message || err);
-    renderer = new WebGPURenderer({ canvas, antialias: true, forceWebGL: true });
+    renderer = new WebGPURenderer({ canvas, antialias: true, forceWebGL: true, logarithmicDepthBuffer: true });
     await renderer.init();
     backendName = 'WebGL2(fallback)';
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  console.log('GPU_DEPTH ' + JSON.stringify({
+    backend: backendName,
+    mode: renderer.reversedDepthBuffer ? 'reversed' : (renderer.logarithmicDepthBuffer ? 'logarithmic' : 'standard'),
+  }));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   // 自适应分辨率：高负载（<约 42 fps）时逐级降 DPR，恢复后再升回，避免长时间拖影卡顿
   const BASE_DPR = Math.min(window.devicePixelRatio || 1, 2);

@@ -2887,6 +2887,7 @@ async function createWindow() {
   if (DOCKSTERNTEST) q.push('ship=excelsior-orbit');
   if (CAMTEST) q.push('ship=enterprise-d');   // 跳过开始界面，但保留真实鼠标输入
   if (process.argv.includes('--nocloud')) q.push('nocloud=1');
+  if (process.argv.includes('--webgl')) q.push('webgl=1');
   if (process.argv.includes('--starmap') || SMAPSHOT || INTERCEPTTEST) q.push('starmap=1');
   if (PERFTEST) q.push('perf=1');
   if (planetArg) q.push('planet=' + encodeURIComponent(planetArg));
