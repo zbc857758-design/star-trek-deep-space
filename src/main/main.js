@@ -119,22 +119,38 @@ ipcMain.handle('updates:open-release', e => {
   });
 });
 
-const activeExplorationWindows = new Set();
+const activeExplorationWindows = new Map();
+const trackedExplorationWindows = new WeakSet();
+ipcMain.handle('flight:leave', e => {
+  if (!fromFlight(e) || lanConfiguring) return {ok:false};
+  activeExplorationWindows.delete(e.sender.id);
+  stopLanRoom();
+  return {ok:true};
+});
 const explorationStore = createExplorationStore(app.getPath('userData'));
-ipcMain.handle('exploration:open', e => {
+const freeExplorationStore=createExplorationStore(app.getPath('userData'),{freeRoam:true});
+ipcMain.handle('exploration:open', (e,mode) => {
   if (!fromFlight(e) || lanSession || lanConfiguring) return {ok:false,error:'请退出联机后再开始探索。'};
   try {
-    const state = explorationStore.open();
-    if (!activeExplorationWindows.has(e.sender.id)) {
-      activeExplorationWindows.add(e.sender.id);
-      e.sender.once('destroyed', () => activeExplorationWindows.delete(e.sender.id));
+    if(mode!==undefined&&mode!=='free-roam')throw Error('未知探索模式。');
+    const selected=mode==='free-roam'?freeExplorationStore:explorationStore;
+    const prior=activeExplorationWindows.get(e.sender.id);
+    if(prior&&prior!==selected)throw Error('请先返回主菜单再切换探索模式。');
+    const state = selected.open();
+    if (!prior) {
+      activeExplorationWindows.set(e.sender.id,selected);
+      if (!trackedExplorationWindows.has(e.sender)) {
+        trackedExplorationWindows.add(e.sender);
+        const id = e.sender.id;
+        e.sender.once('destroyed', () => activeExplorationWindows.delete(id));
+      }
     }
     return {ok:true,state};
   } catch (error) { return {ok:false,error:error.message}; }
 });
 ipcMain.handle('exploration:command', (e, action, p) => {
   if (!fromFlight(e) || !activeExplorationWindows.has(e.sender.id)) return {ok:false,error:'探索未启动。'};
-  try { return {ok:true,state:explorationStore.execute(action,p)}; }
+  try { return {ok:true,state:activeExplorationWindows.get(e.sender.id).execute(action,p)}; }
   catch (error) { return {ok:false,error:error.message}; }
 });
 
@@ -758,6 +774,14 @@ ipcMain.handle('worlds:rename', (_e, payload = {}) => {
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }
+});
+
+ipcMain.handle('window:fullscreen', (e) => {
+  const win=fromFlight(e)&&BrowserWindow.fromWebContents(e.sender);
+  if(!win)return {ok:false};
+  const fullscreen=!win.isFullScreen();
+  win.setFullScreen(fullscreen);
+  return {ok:true,fullscreen};
 });
 
 ipcMain.handle('window:close', (e) => {
@@ -2589,19 +2613,17 @@ async function runStartClick(win) {
   const js = (code) => win.webContents.executeJavaScript(code);
   try {
     await sleep(4000);
-    const btn = await js(`(() => {
-      const b = document.getElementById('ss-start');
-      if (!b) return null;
-      const r = b.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2, disabled: b.disabled };
-    })()`);
-    console.log('STARTCLICK_BTN ' + JSON.stringify(btn) + ' winFocused=' + win.isFocused());
-    if (!btn) { console.log('STARTCLICK_FAIL no button'); app.exit(1); return; }
-    const x = Math.round(btn.x), y = Math.round(btn.y);
-    await win.webContents.sendInputEvent({ type: 'mouseMove', x, y });
-    await win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
-    await sleep(60);
-    await win.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+    for (const id of ['title-solo','ss-start']) {
+      const btn = await js(`(() => {
+        const b = document.getElementById(${JSON.stringify(id)}), r = b?.getBoundingClientRect();
+        return !b || b.disabled || !r.width ? null : {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};
+      })()`);
+      if (!btn) { console.log('STARTCLICK_FAIL no visible button', id); app.exit(1); return; }
+      win.webContents.sendInputEvent({type:'mouseMove', ...btn});
+      win.webContents.sendInputEvent({type:'mouseDown', ...btn, button:'left', clickCount:1});
+      await sleep(60);
+      win.webContents.sendInputEvent({type:'mouseUp', ...btn, button:'left', clickCount:1});
+    }
     await sleep(1200);
     const after = await js(`(() => ({
       startHidden: document.getElementById('start-screen')?.style.display === 'none',
@@ -2888,7 +2910,9 @@ async function createWindow() {
     height: 900,
     backgroundColor: '#05070d',
     acceptFirstMouse: true,   // 窗口不在前台时，第一次点击也要真的按到按钮
-    show: !SMOKE ? true : true,
+    show: true,
+    fullscreen: !SMOKE && !SELFTEST && !process.argv.includes('--windowed'),
+    autoHideMenuBar:true,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -2897,6 +2921,13 @@ async function createWindow() {
     },
   });
 
+  win.webContents.on('before-input-event',(event,input)=>{
+    if(input.type==='keyDown'&&input.key==='F11'&&!input.isAutoRepeat){
+      event.preventDefault();
+      win.setFullScreen(!win.isFullScreen());
+    }
+  });
+  // Keep the application menu available in windowed mode via Alt.
   const logs = [];
   // 排查"窗口被压到后面"：记录焦点/可见性变化
   win.on('focus', () => console.log('WIN_FOCUS ' + Date.now()));

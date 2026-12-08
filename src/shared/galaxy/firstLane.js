@@ -1,4 +1,5 @@
 import { galaxySummary, galaxySystem, GALAXY_SCHEMA } from './generation.js';
+import { generatePlanetProfile } from './planetProfile.js';
 import { orbitalWeatherProfile } from './orbitalWeather.js';
 import { rockyTerrain } from './rockTerrain.js';
 import { surveySite } from '../exploration/generator.js';
@@ -18,6 +19,13 @@ export function firstGalaxySummary(universe) {
   return {...catalog,departure:gate(catalog.id+'/out',catalog.name+' · 银河星系航点',position)};
 }
 
+// Server/main derives evidence on demand, never in the chart/scene payload.
+export function firstGalaxyPlanetProfile(universe,id) {
+  const system=galaxySystem(universe,ADDRESS);
+  const planet=system.planets.find(p=>p.id===id);
+  return generatePlanetProfile({planet,star:system.star,seed:universe.seed});
+}
+
 /** Static regional render positions for this first flight slice, not moving orbits. */
 export function firstGalaxyLane(universe, liveOrbit) {
   const summary=firstGalaxySummary(universe), model=galaxySystem(universe,ADDRESS,0,GALAXY_SCHEMA);
@@ -32,11 +40,11 @@ export function firstGalaxyLane(universe, liveOrbit) {
     const p=planets[i];
     if(p.kind!=='rock')continue;
     p.terrain=rockyTerrain(p,universe.seed);
-    const weather=orbitalWeatherProfile(p,model.star,model.planets[i].orbit.axis_m,universe.seed);
+    const weather=orbitalWeatherProfile(p,model.star,model.planets[i].orbit.axis_m,universe.seed,model.planets[i].orbit);
     if(weather)p.orbitalWeather=weather;
   }
   const planet=planets[0], offset=planet.radius_m+11_000_000;
-  return {...summary,planet,planets,derivedGalaxy:true,star:[0,0,0],starRadius_m:model.star.radius_m,
+  return {...summary,weatherEpoch_s:liveOrbit?.elements?.epoch_s ?? null,planet,planets,derivedGalaxy:true,star:[0,0,0],starRadius_m:model.star.radius_m,
     chartSpan_m:Math.max(...model.planets.map(p=>p.orbit.apoapsis_m))*2.9,
     arrival:shift(planet.orbitPos_m,[0,offset,2_000_000]),
     returnGate:gate(summary.id+'/home','返回太阳系航点',shift(planet.orbitPos_m,[0,offset+12_000_000,9_000_000])),

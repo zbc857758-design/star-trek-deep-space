@@ -166,6 +166,7 @@ export class ShipAudio {
     const keys = ['phaser', 'torpedoLaunch', 'torpedoHit', 'pulse'];
     await Promise.all(keys.map(async (key) => {
       const url = resolveUrl(def, key, (msg) => this._warnOnce(key, msg));
+      if (!url) { this.combat.delete(key); return; }
       try {
         const buf = await this._loadUrl(url);
         this.combat.set(key, buf);

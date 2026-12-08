@@ -5,6 +5,7 @@
 //      depthTest 关闭 + 每帧按距离排序 renderOrder —— 永远画在背景，不参与深度竞争；
 //   2. 距相机 NEAR_SWITCH 以内切到「真实距离球体」，保证贴近/着陆时比例正确；
 //   3. 地球/月球仍由 PlanetSystem 精细地形渲染，这里跳过。
+import { BUNDLED_MEDIA } from '../../shared/distributionMedia.js';
 import {
   Group, Mesh, SphereGeometry, RingGeometry, PlaneGeometry,
   MeshBasicMaterial, MeshBasicNodeMaterial, CanvasTexture, SRGBColorSpace,
@@ -101,7 +102,7 @@ export class SolarView {
 
   async init() {
     const loader = new TextureLoader();
-    const load = (p) => (p ? loader.loadAsync(p).catch((e) => {
+    const load = (p) => (BUNDLED_MEDIA && p ? loader.loadAsync(p).catch((e) => {
       console.warn('SOLAR_TEX missing ' + p + ' :: ' + (e?.message || e));
       return null;
     }) : Promise.resolve(null));

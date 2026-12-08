@@ -1,0 +1,30 @@
+.galaxy-overview {
+  box-sizing: border-box;
+  min-height: 0;
+  container: galaxy-chart / inline-size;
+  overflow: auto;
+  padding: .7em;
+  color: var(--lcars-ui-text, #e5efff);
+  font-size: 1em;
+}
+.galaxy-info { margin: 0 0 .8em; line-height: 1.5; }
+.galaxy-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8em; align-items: start; }
+.galaxy-topology { width: min(100%, 28em); box-sizing: border-box; justify-self: center; margin: 0; background: #102137; border: 1px solid #355678; border-radius: .7em; padding: .25em; }
+.galaxy-topology figcaption { padding: .45em; font-size: .85em; text-align: center; color: #c7d9ef; }
+.galaxy-lanes { display: block; width: 100%; height: auto; }
+.galaxy-lanes line { stroke: #7597b1; stroke-dasharray: 4 4; }
+.galaxy-lanes circle { fill: #142840; stroke: #9bc6eb; }
+.galaxy-lanes .is-current circle { fill: #174f4c; stroke: #9cf5dd; stroke-width: 2; }
+.galaxy-lanes text { text-anchor: middle; dominant-baseline: central; fill: #eff7ff; font-size: 12px; font-weight: 650; }
+.galaxy-list { display: grid; gap: .35em; list-style: none; padding: 0; margin: 0; }
+.galaxy-route { display: flex; align-items: center; gap: .6em; padding: .45em; border: 1px solid #355678; border-radius: .45em; }
+.galaxy-route.is-current { border-color: #79cbb8; }
+.galaxy-route-mark { min-width: 2.25em; color: #a8dbf7; font-weight: 650; text-align: center; }
+.galaxy-route-description { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.galaxy-route-description small { display: block; color: #c7d9ef; margin-top: .12em; }
+.galaxy-route-action { font-size: .9em; color: inherit; background: #203c56; padding: .55em; border: 1px solid #77a4c3; border-radius: .35em; flex-shrink: 0; cursor: pointer; }
+.galaxy-route-action:disabled { opacity: .5; cursor: default; }
+.galaxy-route-action:focus-visible { outline: 2px solid #b7ebff; outline-offset: 2px; }
+@container galaxy-chart (min-width: 36em) {
+  .galaxy-layout { grid-template-columns: minmax(14em, .85fr) minmax(17em, 1.15fr); }
+}

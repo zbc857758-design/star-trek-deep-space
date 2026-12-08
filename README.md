@@ -6,6 +6,8 @@
 
 > 本项目是非商业的粉丝作品。Star Trek 及相关设定的版权归 Paramount / CBS 所有；仓库中的 Apache-2.0 许可证只覆盖本项目的代码与自制内容，不覆盖第三方 IP、模型、贴图和音效素材。
 
+[P1 单人版说明与限制 / P1 single-player notes](docs/single-player-1.2.0.md)
+
 ---
 
 ## 演示视频

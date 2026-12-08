@@ -1,7 +1,7 @@
 {
   "name": "enterprise-d-flight",
   "productName": "Enterprise-D Flight",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "private": true,
   "description": "Star Trek: Deep Space — WebGPU space flight, orbital combat and a built-in ship editor.",
   "author": "zhj-ldm",
@@ -54,19 +54,12 @@
     "appId": "com.zhjldm.enterprisedflight",
     "productName": "Enterprise-D Flight",
     "asar": false,
-    "extraResources": [
-      {
-        "from": "node_modules/three/examples/jsm",
-        "to": "app/node_modules/three/examples/jsm"
-      }
-    ],
-    "afterPack": "tools/verify-packed-three.cjs",
     "directories": {
       "output": "dist"
     },
     "files": [
       "src/**/*",
-      "assets/**/*",
+      "!assets/**/*",
       "package.json",
       "!ships/**/*",
       "!docs/**/*",
@@ -77,11 +70,15 @@
       "target": [
         {
           "target": "dmg",
-          "arch": ["arm64"]
+          "arch": [
+            "arm64"
+          ]
         },
         {
           "target": "zip",
-          "arch": ["arm64"]
+          "arch": [
+            "arm64"
+          ]
         }
       ],
       "category": "public.app-category.games",
@@ -94,7 +91,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "artifactName": "Enterprise-D-Flight-${version}-win-${arch}-setup.${ext}"
@@ -103,6 +102,13 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true
-    }
+    },
+    "extraResources": [
+      {
+        "from": "node_modules/three/examples/jsm",
+        "to": "app/node_modules/three/examples/jsm"
+      }
+    ],
+    "afterPack": "tools/verify-packed-three.cjs"
   }
 }

@@ -25,3 +25,10 @@
 @media (max-height: 650px) {
   #first-officer-briefing { bottom: 5.8rem; }
 }
+/* Use the same sizing as flight instruments without trapping the exit on short displays. */
+#first-officer-briefing {
+  bottom:clamp(86px,18vh,9rem);
+  max-height:calc(100dvh - clamp(86px,18vh,9rem) - 3.4rem);
+  overflow:auto;
+  font-size:.94rem;
+}

@@ -2,6 +2,7 @@ import { compactScene, nearbyCompactLane } from './compactCatalog.js';
 import { galaxyAddress } from './generation.js';
 import { surveySite } from '../exploration/generator.js';
 import { compileSevenTrack } from './sevenLane.js';
+import { NEWTON_G_SI } from '../orbits/kepler.js';
 import { blackHoleArtProfile, SOLAR_MASS_kg } from '../orbits/blackHoleArt.js';
 import { compileSchwarzschildOrbit, SCHWARZSCHILD_MODEL } from '../orbits/schwarzschild.js';
 
@@ -10,6 +11,8 @@ export const PREVIEW_VERSION=1;
 const OPTICAL_DISTANCE_SCALE=1024;
 export const PREVIEW_CONFIG=Object.freeze({
   compact:null,
+  chaos:{slot:11,name:'离弦 · 混沌三星观测区',depart:[-207_000_000,120_000_000,134_000_000],
+    arrival:[90_000_000,205_000_000,-22_000_000],home:[112_000_000,223_000_000,18_000_000],chartSpan_m:740_000_000},
   lagrange:{slot:8,name:'三星等边构型',depart:[-83_000_000,108_000_000,-124_000_000],
     arrival:[163_000_000,13_000_000,0],home:[175_000_000,19_000_000,6_000_000],chartSpan_m:495_000_000},
   relativity:{slot:9,name:'弦渊 · 黑洞观测区',depart:[155_000_000,-86_000_000,116_000_000],
@@ -31,16 +34,26 @@ export function orbitPreviewLane(universe,kind) {
     chartSpan_m:cfg.chartSpan_m,star:[0,0,0],derivedGalaxy:true,physicsDemo:true};
 }
 
-export function orbitPreviewScene(universe,kind,visit,lagrangeTrack) {
+export function orbitPreviewScene(universe,kind,visit,regionalTrack) {
   const lane=orbitPreviewLane(universe,kind),epoch_s=visit.epoch_s;
   if(kind==='compact')return compactScene(universe,lane,epoch_s);
+  if(kind==='chaos') {
+    const planets=regionalTrack.orbit.ids.map((trackKey,i)=>{
+      const radius_m=[695_700,816_400,591_300][i];
+      const gravity_surface=NEWTON_G_SI*SOLAR_MASS_kg*regionalTrack.orbit.masses[i]/(regionalTrack.sceneScale**3*radius_m**2);
+      return {id:lane.id+'/body/'+trackKey,trackKey,name:['离弦 A','离弦 B','离弦 C · 逃逸伴星'][i],
+        kind:'luminous',radius_m,gravity_surface,orbitPos_m:[0,0,0],color:[0xffe7c4,0xe7edff,0xffca9c][i]};
+    });
+    const navigation=[gate(lane.id+'/observe','离弦安全观测点',[69_000_000,165_000_000,7_000_000],420_000)];
+    return {...lane,track:regionalTrack,planets,planet:planets[0],epoch_s,navigation};
+  }
   if(kind==='lagrange') {
-    const planets=lagrangeTrack.orbit.ids.map((trackKey,i)=>({
+    const planets=regionalTrack.orbit.ids.map((trackKey,i)=>({
       id:lane.id+'/body/'+trackKey,trackKey,name:'等边三星 '+String(i+1).padStart(2,'0'),
       kind:'luminous',radius_m:i===0?1_600_000:950_000,gravity_surface:10,orbitPos_m:[0,0,0],
       color:[0xfff1d2,0xffd3b2,0xe8edff][i],
     }));
-    return {...lane,track:lagrangeTrack,epoch_s,planets,planet:planets[0]};
+    return {...lane,track:regionalTrack,epoch_s,planets,planet:planets[0]};
   }
   const kerr=kind==='kerr', opticalName=kerr?'隐潮':'弦渊';
   const blackHole={id:lane.id+'/black-hole',name:opticalName+'黑洞 · 禁航区',kind:'black-hole',
@@ -64,7 +77,7 @@ export function orbitPreviewScene(universe,kind,visit,lagrangeTrack) {
 }
 
 export function compileOrbitPreview(sys) {
-  if(sys.previewKind==='lagrange')return compileSevenTrack(sys.track,3);
+  if(sys.previewKind==='lagrange'||sys.previewKind==='chaos')return compileSevenTrack(sys.track,3);
   if(sys.previewKind==='kerr'||sys.previewKind==='compact')return null;
   if(sys.previewKind!=='relativity')throw new RangeError('Unknown orbit preview');
   const physical=compileSchwarzschildOrbit({...sys.orbitalParameters,epoch_s:0});

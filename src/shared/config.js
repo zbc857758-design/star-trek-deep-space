@@ -1,3 +1,4 @@
+import { BUNDLED_MEDIA } from './distributionMedia.js';
 // 全局配置：所有可调参数集中在这里，禁止散落在业务代码中。
 // 注意：ship.scaleFactor / ship.noseAxis / ship.bboxModel 由加载器在运行期写入。
 
@@ -209,6 +210,10 @@ export const CONFIG = {
     defaultFactor: 0.5,         // 默认慢速曲速（小于 1 档）
     minFactor: 0.1,
     maxFactor: 9.9999,
+    // Manual warp safety uses terrain and hull geometry; smaller rocks retain their original contact rules.
+    guidedRouteBuffer_m: 60_000, // Additional route-planning clearance, distinct from manual auto-drop.
+    manualSafetyBuffer_m: 500_000,
+    manualSafetyMinRadius_m: 200_000,
     minAltitude_m: 300,        // 启动曲速的最低高度（贴地不能启动，避免镜头埋进地形）
   },
 
@@ -291,7 +296,7 @@ export const CONFIG = {
   audio: {
     enabled: true,
     masterVolume: 0.9,
-    sources: {
+    sources: BUNDLED_MEDIA ? {
       warpEngage: 'app://bundle/assets/audio/tng_warp_engage.mp3',
       warpExit: 'app://bundle/assets/audio/tng_warp_exit.mp3',
       engine: 'app://bundle/assets/audio/tng_engine.mp3',
@@ -299,7 +304,7 @@ export const CONFIG = {
       opsButton: 'app://bundle/assets/audio/ds9_ops_button_1.mp3',
       shieldDown: 'app://bundle/assets/audio/TNGShieldHit.wav',
       shipExplode: 'app://bundle/assets/audio/Explo5aTNG.wav',
-    },
+    } : {},
     volume: {
       warpEngage: 0.85, warpExit: 0.85, engine: 0.30, rcs: 0.42, opsButton: 0.55,
       shieldDown: 0.9, shipExplode: 1.0,

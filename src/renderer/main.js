@@ -1,14 +1,22 @@
+import { createFreeMissionBoard } from './freeMissionBoard.js';
+import { createGalaxyOverview } from './galaxyOverview.js';
+import { compileRoamingFlight } from '../shared/galaxy/roamingFlight.js';
 import { blackHoleFilmFraming } from '../shared/orbits/blackHoleFilmShot.js';
 import { createBlackHoleExterior } from './space/blackHoleExterior.js';
 import { compileOrbitPreview } from '../shared/galaxy/orbitPreviewLane.js';
 import { createBlackHoleOptics } from './space/blackHoleOptics.js';
 import { compileSevenTrack } from '../shared/galaxy/sevenLane.js';
 import { compileGalaxySceneOrbit } from '../shared/galaxy/liveOrbit.js';
-import { overflightObservation } from '../shared/galaxy/orbitalWeather.js';
+import { createWeatherAdvisories, overflightObservation } from '../shared/galaxy/orbitalWeather.js';
 import { createOrbitalWeatherLayer } from './planet/orbitalWeatherLayer.js';
 import { createLocalTerrainDetail } from './planet/localTerrainDetail.js';
+import { createOrbitalRockAppearance } from './planet/orbitalRockAppearance.js';
+import { orbitalRockSpec } from '../shared/galaxy/orbitalRock.js';
 import { TERRAIN_DETAIL } from '../shared/galaxy/terrainDetailPolicy.js';
 import { ROCK_PALETTE } from '../shared/galaxy/rockTerrain.js';
+import { canResearchCivilization,inReceiverRange,researchOrbitAltitude } from '../shared/galaxy/civilizationSurvey.js';
+import { MEET,rendezvousTarget,canCompleteRendezvous } from '../shared/galaxy/rendezvous.js';
+import { PLANET_CLASS } from '../shared/galaxy/planetProfile.js';
 import { PLANET_SURVEY,canSurveyPlanet } from '../shared/galaxy/planetSurvey.js';
 import { BUOY, buoyOrbit, buoySignal } from '../shared/exploration/buoy.js';
 import { DIPLOMACY, diplomacyContacts, diplomaticTerms, diplomacyRoutes } from '../shared/exploration/diplomacy.js';
@@ -25,7 +33,7 @@ import { createLanPeers, flightPhase } from './lanPeers.js';
 import {
   Scene, PerspectiveCamera, Color, Vector3, Quaternion, Group, Matrix4,
   DirectionalLight, HemisphereLight, AmbientLight, ACESFilmicToneMapping,
-  Mesh, SphereGeometry, MeshStandardMaterial, MeshBasicMaterial,
+  Mesh, SphereGeometry, BoxGeometry, MeshStandardMaterial, MeshBasicMaterial,
 } from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import { CONFIG, warpSpeed } from '../shared/config.js';
@@ -33,18 +41,21 @@ import { FlightController } from '../shared/flightController.js';
 import { OrbitCameraRig } from '../shared/cameraRig.js';
 import { cameraHullDistance, sweepHull } from '../shared/hullCollision.js';
 import { loadShip } from './ship/shipModel.js';
+import { MODEL_FREE_FLIGHT, MODEL_FREE_COLLISION } from '../shared/ship/modelFreeFlight.js';
 import { PlanetSystem } from './planet/planetSystem.js';
 import { PlanetFlight } from '../shared/planet/flightEnv.js';
 import { R_PLANET, SUN_DIR, AIRLESS, PROFILE, PLANET_KEY } from '../shared/planet/constants.js';
 import { PROFILES } from '../shared/planet/profiles.js';
 import { terrainHeight } from '../shared/planet/terrain.js';
-import { maxTerrainHeight, sweepSurface, cruiseSurfaceBlocker } from '../shared/planet/surfaceSweep.js';
+import { planWarpRoute,warpObstacles,warpSegmentBlocker } from '../shared/planet/warpRoute.js';
+import { maxTerrainHeight, sweepSurface } from '../shared/planet/surfaceSweep.js';
 import { createStarfieldTexture } from './space/starfield.js';
 import { SolarView } from './space/solarView.js';
 import { AU_m, EARTH_HELIO_POS_m } from '../shared/solar/solarBodies.js';
 import { WarpFx } from './effects/warpFx.js';
 import { ShipAudio } from './audio/shipAudio.js';
 import { DEFAULT_BINDINGS, GamePreferences, eventKey, keyLabel } from './settings/preferences.js';
+import { bindDisplayPreferences } from './settings/displayPreferences.js';
 import { PauseMenu } from './settings/pauseMenu.js';
 import { FirstOfficerTutorial, shouldOfferTutorial } from './settings/firstOfficerTutorial.js';
 import { Autopilot } from './autopilot.js';
@@ -309,12 +320,17 @@ env.initParked();
 warpFx.onEngaged = () => {
   const allowed = warpPending && !docking.busy;
   warpPending = false;
-  if (allowed) {
+  if (allowed && (!nav.target || (planSelectedWarp()&&!nav.course.result.alreadyThere))) {
+    // The selected target can move during alignment and the two-second charge.
+    // Only samples taken after cruise begins may be used to detect overshoot.
+    nav.minDist=Infinity;
+    env.manualWarpSafety=!nav.target;
     env.setWarp(true);
   } else {
     // A docking state change may have taken ownership during the start effect.
     warpFx.beginExit();
     combat?.cancelNacelles();
+    if(allowed)flashBanner('未进入曲速：航线已变化或已在抵达范围。');
   }
   refreshWarpUi();
 };
@@ -736,8 +752,16 @@ function releaseVelSync(msg) {
   velSync = null;
   if (msg) flashBanner(msg);
 }
+function roamingVelocityMatch() {
+  const local=activeSurveySystem();
+  if(local?.previewKind!=='roaming'||nav.target!==local.planet.id||nav.state!=='arrived'||
+    sevenEphemerisExpired()||env.warpActive||warpPending||env.orbitHold||env.groundContact||
+    env.impulseActive||env.impulseBraking||rcsGear!==0||docking.busy||autopilot.mode!=='none'||
+    distanceTo(local.planet.id)>1_000_000)return null;
+  return local.planet.orbitVelocity_m_s ?? null;
+}
 function updateVelSync() {
-  if (!velSync) { env.syncFrameVel = null; return; }
+  if (!velSync) { env.syncFrameVel = (rendezvousVelocityMatch()??roamingVelocityMatch())?.slice() ?? null; return; }
   const ent = velSync.id === playerDef.id ? null : aiShips.find((s) => s.id === velSync.id);
   const blocked = !ent
     || env.warpActive || warpPending
@@ -1013,6 +1037,7 @@ let planetReady = false;
 // ---------------- 星图导航（目标星球 / 自动转向 / 曲速自动停止）
 const nav = {
   target: null,        // profile key
+  course: null,
   minDist: Infinity,   // 最近距离（用于"距离开始变大就停"的防冲过头）
   state: 'idle',
   turnRateDeg_s: 22,   // 船头自动转向角速度
@@ -1022,6 +1047,39 @@ let orbitSetKm = CONFIG.orbit.defaultAlt_km;   // 导航菜单里设定的目标
 const smPanel = document.getElementById('starmap');
 const smCanvas = document.getElementById('starmap-canvas');
 const smStatus = document.getElementById('starmap-status');
+const smLaunchRoute=document.getElementById('sm-launch-route');
+const smClearRoute=document.getElementById('sm-clear-route');
+smClearRoute.addEventListener('click',()=>{
+  if(paused||env.warpActive||warpPending)return;
+  nav.target=null;nav.course=null;nav.state='idle';nav.minDist=Infinity;
+  env.warpSpeedLimit=Infinity;buildStarMap();updateStarStatus();
+});
+smLaunchRoute.addEventListener('click',()=>{if(!paused&&nav.target&&(nav.course?.result||env.warpActive||warpPending))toggleWarp();});
+const galaxyPanelP1=document.getElementById('p1-galaxy-overview');
+const galaxyP1=createGalaxyOverview(galaxyPanelP1,{onSelectTarget:id=>{
+  if(patrolBlocked())return;
+  setChartMode('local');driveChartTo(id);
+}});
+function setChartMode(mode){
+  smPanel.dataset.layer=mode;
+  galaxyPanelP1.hidden=mode!=='galaxy';
+  document.getElementById('p1-chart-local').setAttribute('aria-pressed',String(mode==='local'));
+  document.getElementById('p1-chart-galaxy').setAttribute('aria-pressed',String(mode==='galaxy'));
+  if(mode==='local')smResize();else drawStarMap();
+}
+document.getElementById('p1-chart-local').addEventListener('click',()=>setChartMode('local'));
+document.getElementById('p1-chart-galaxy').addEventListener('click',()=>setChartMode('galaxy'));
+const freeMissionBoard=createFreeMissionBoard(document.getElementById('free-mission-board'),{onLocate:id=>{if(!patrolBlocked())driveChartTo(id);},onAccept:async id=>{
+  if(!exploration?.freeRoam||patrolBlocked())return false;
+  explorationBusy=true;
+  try{
+    const r=await window.shipAPI.explorationCommand('accept-free-mission',{id});
+    if(!r?.ok)return {ok:false,reason:r?.error};
+    exploration=r.state;
+    return true;
+  }finally{explorationBusy=false;renderScience();}
+}});
+
 const smCrew = document.getElementById('starmap-crew');
 let smPeerId = null;
 let smCrewSig = '';
@@ -1049,9 +1107,33 @@ function smProj(p) {
 const activeOrbit = PROFILE.orbitPos_m ?? [0, 0, 0];   // 仅供参考（env.p 已是世界坐标）
 function explorationSite(key) {
   const sys=activeSurveySystem();
+  const civil=key?.endsWith('/rendezvous')&&localRendezvous().find(r=>r.target.id===key);
+  if(civil)return civil.target;
   const choices=sys ? [...(sys.planets ?? [sys.planet]),...(sys.navigation ?? []),sys.returnGate]
-    : [exploration?.site,exploration?.neighbor?.departure,exploration?.frontier?.departure,exploration?.galaxy?.departure,exploration?.seven?.departure,...(exploration?.orbitPreviews ?? []).map(x=>x.departure)];
+    : [exploration?.site,exploration?.neighbor?.departure,exploration?.frontier?.departure,exploration?.galaxy?.departure,exploration?.seven?.departure,exploration?.roamingDeparture,...(exploration?.orbitPreviews ?? []).map(x=>x.departure)];
   return choices.find(x=>x?.id===key) ?? patrolMapSites().find(x=>x.id===key) ?? null;
+}
+function planSelectedWarp(){
+  if(!nav.target)return false;
+  const barriers=warpObstacles(env.bodies,env.colliderRadius,CONFIG.warp.guidedRouteBuffer_m);
+  const result=planWarpRoute(env.p,targetOrbit(nav.target),arrivalDistance(nav.target),barriers);
+  nav.course={key:nav.target,result,index:0,barriers,checkedAt:performance.now()};
+  nav.minDist=Infinity;
+  return !!result;
+}
+function drawWarpRoute(ctx,project){
+  const c=nav.course;
+  if(c?.key!==nav.target||!c?.result||nav.state==='arrived')return;
+  const nodes=c.result.legs.slice(c.index);
+  if(!nodes.length)return;
+  ctx.save();ctx.strokeStyle='#68edbc';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(...project(env.p));
+  for(const point of nodes)ctx.lineTo(...project(point));
+  ctx.stroke();ctx.setLineDash([3,3]);
+  for(const point of nodes.slice(0,-1)){
+    const [x,y]=project(point);ctx.strokeRect(x-4,y-4,8,8);
+  }
+  ctx.restore();
 }
 function targetOrbit(key) { return (explorationSite(key) ?? PROFILES[key])?.orbitPos_m ?? [0, 0, 0]; }
 /** 飞船在星系坐标里的位置 = 当前星球轨道位置 + 船体本地坐标 */
@@ -1085,6 +1167,10 @@ function smShipScreenPos() {
 
 /** 太阳系星图：俯视黄道面，可拖动平移、滚轮缩放；点击星球进入聚焦视图 */
 function drawStarMap() {
+  if(smPanel.dataset.layer==='galaxy'){
+    galaxyP1.update(exploration,activeSurveySystem(),{navigationAvailable:!patrolBlocked()});
+    return;
+  }
   const ctx = smCanvas.getContext('2d');
   const W = smCanvas.width, H = smCanvas.height;
 
@@ -1122,6 +1208,7 @@ function drawStarMap() {
 
   drawLanCrew(ctx, W, H);
   drawScienceSite(ctx, W, H, shipX, shipY);
+  drawWarpRoute(ctx,p=>smProj(gameToHelio(p)));
   drawSmScaleBar(ctx, W, H);
   ctx.fillStyle = 'rgba(120,170,220,0.4)';
   ctx.font = '11px ui-monospace, Menlo, monospace';
@@ -1130,7 +1217,7 @@ function drawStarMap() {
 
 /** A real in-world waypoint, not a generated planet or a warp teleport. */
 function drawScienceSite(ctx,w,h,sx,sy) {
-  for (const point of [exploration?.site,exploration?.neighbor?.departure,exploration?.frontier?.departure,exploration?.galaxy?.departure,exploration?.seven?.departure,...(exploration?.orbitPreviews ?? []).map(x=>x.departure),...patrolMapSites()]) {
+  for (const point of [exploration?.site,exploration?.neighbor?.departure,exploration?.frontier?.departure,exploration?.galaxy?.departure,exploration?.seven?.departure,exploration?.roamingDeparture,...(exploration?.orbitPreviews ?? []).map(x=>x.departure),...patrolMapSites()]) {
     if (!point) continue;
     const [x,y]=smProj(gameToHelio(point.orbitPos_m));
     if (x<3 || x>w-3 || y<3 || y>h-3) continue;
@@ -1140,7 +1227,7 @@ function drawScienceSite(ctx,w,h,sx,sy) {
 
 function drawResearchPoint(ctx,point,r,x,y,sx,sy,label=true) {
   ctx.strokeStyle=ctx.fillStyle='#a4e9ff';
-  if (nav.target===point.id) {
+  if (nav.target===point.id && !nav.course?.result) {
     ctx.setLineDash([4,5]); ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(x,y); ctx.stroke(); ctx.setLineDash([]);
   }
   ctx.strokeRect(x-r,y-r,r*2,r*2);
@@ -1152,7 +1239,10 @@ function drawResearchPoint(ctx,point,r,x,y,sx,sy,label=true) {
 function drawNeighborMap(ctx,w,h) {
   const sys=activeSurveySystem(), c=sys.derivedGalaxy ? sys.star : sys.planet.orbitPos_m;
   const marks=patrolMapSites(), orbitDetail=buoyMapFocus && marks.some(p=>p.buoy);
-  const scale=Math.min(w,h)/(orbitDetail ? 2.7*(sys.planet.radius_m+BUOY.maxAlt_m) : (sys.chartSpan_m ?? 100_000_000));
+  const span=sys.previewKind==='chaos'&&!sevenEphemerisExpired()
+    ? Math.max(sys.chartSpan_m,2.65*Math.max(...sys.planets.map(p=>Math.hypot(p.orbitPos_m[0],p.orbitPos_m[2]))))
+    : (sys.chartSpan_m ?? 100_000_000);
+  const scale=Math.min(w,h)/(orbitDetail ? 2.7*(sys.planet.radius_m+BUOY.maxAlt_m) : span);
   const project=([x,,z])=>[w*(orbitDetail || sys.derivedGalaxy ? .48 : .36)+(x-c[0])*scale,h*.55-(z-c[2])*scale];
   const [sx,sy]=project(env.p);
   ctx.fillStyle='#a4e9ff'; ctx.font='12px ui-monospace, Menlo, monospace';
@@ -1163,7 +1253,7 @@ function drawNeighborMap(ctx,w,h) {
     ctx.fillStyle='rgba(132,177,210,0.18)'; ctx.fill();
   }
   const points=orbitDetail ? [[sys.planet,11],...marks.filter(p=>p.buoy).map(p=>[p,6])]
-    : [...(sys.planets ?? [sys.planet]).map(p=>[p,sys.derivedGalaxy ? 5 : 11]),...(sys.navigation ?? []).map(p=>[p,7]),[sys.returnGate,6],...marks.filter(showCorridorMark).map(p=>[p,6])];
+    : [...(sys.planets ?? [sys.planet]).map(p=>[p,sys.derivedGalaxy ? 5 : 11]),...(sys.navigation ?? []).map(p=>[p,7]),...localRendezvous().map(r=>[r.target,7]),[sys.returnGate,6],...marks.filter(showCorridorMark).map(p=>[p,6])];
   if (sys.derivedGalaxy && !sys.sevenDemo && !sys.physicsDemo) {
     const [px,py]=project(c);
     ctx.fillStyle='#ffd398';
@@ -1178,6 +1268,7 @@ function drawNeighborMap(ctx,w,h) {
     }
     drawResearchPoint(ctx,point,r,x,y,sx,sy);
   }
+  drawWarpRoute(ctx,project);
   ctx.fillStyle='#ffb86b'; ctx.fillRect(sx-3,sy-3,6,6);
 }
 
@@ -1657,6 +1748,7 @@ function onStarMapClick(ev) {
       resetSystemView();
     } else {
       focusPlanet(h.key);
+      if(!paused&&!docking.busy&&!env.warpActive&&!warpPending)selectTarget(h.key);
     }
     return;
   }
@@ -1743,6 +1835,7 @@ function focusShip(idx) {
 function focusBody(key) {
   if (key === 'sun') { resetSystemView(); return; }
   focusPlanet(key);
+  if(!paused&&!docking.busy&&!env.warpActive&&!warpPending)selectTarget(key);
 }
 
 /** 面板尺寸（普通 / 放大）+ 画布分辨率 */
@@ -1790,12 +1883,18 @@ function selectTarget(key) {
   if (env.warpActive) env.setWarp(false);
   nav.target = key;
   nav.minDist = distanceTo(key);
-  nav.state = 'aligning';   // 先自动把船头对准目标
+  nav.state = 'aligning';
+  planSelectedWarp();
   buildStarMap();
   updateStarStatus();
 }
 
 function updateStarStatus() {
+  smLaunchRoute.hidden=smClearRoute.hidden=!nav.target;
+  smClearRoute.disabled=paused||env.warpActive||warpPending;
+  smLaunchRoute.disabled=paused||docking.busy||(!env.warpActive&&!warpPending&&
+    (!nav.course?.result||nav.course?.result?.alreadyThere||nav.state==='arrived'||nav.state==='overshoot'));
+  setText(smLaunchRoute,env.warpActive||warpPending?'退出自动曲速':'开始自动曲速');
   if (!nav.target) {
     if (otherRegion()) { smStatus.textContent = '当地星图 · 选择行星或返回太阳系航点'; return; }
     smStatus.textContent = smFocus
@@ -1811,14 +1910,20 @@ function updateStarStatus() {
     nav.state === 'arrived' ? '已抵达'
       : env.warpActive
         ? (env.warpSpeedLimit < warpSpeed(env.warpFactor) ? '自动减速接近' : '曲速航行')
-        : `已对准 · 按 ${keyLabel(preferences.bindings.warp)} 开始曲速`;
+        : `按 ${keyLabel(preferences.bindings.warp)} 启动自动航行`;
+  const plan=nav.course?.key===nav.target?nav.course:null;
+  const pathLabel=plan&&!plan.result?' · 无安全航线'
+    : nav.state==='arrived'?''
+    : plan?.result?.alreadyThere?' · 已在安全抵达范围'
+    : plan?.result?.legs.length>1?` · 自动绕航 ${Math.min(plan.index+1,plan.result.legs.length)}/${plan.result.legs.length}`
+    : plan?.result?' · 已规划直达':'';
   smStatus.textContent =
     (site && !site.radius_m ? `${site.name} · 调查航点 · ` : `${p.name} · R ${(p.radius_m / 1e3).toFixed(0)} km · g ${p.gravity_surface.toFixed(2)} · `) +
-    `距离 ${fmtDist(d)} / 阈值 ${fmtDist(arr)} · ${st}`;
+    `距离 ${fmtDist(d)} / 阈值 ${fmtDist(arr)} · ${st}${pathLabel}`;
 }
 
 /** 精确停靠：结束曲速；若离到达球面很近则贴合到球面（消除低速爬行/冲过头） */
-function stopWarpAt(key, snap = true) {
+function stopWarpAt(key, snap = true, keepActualPosition=false) {
   const arr = arrivalDistance(key);
   const c = targetOrbit(key);
   const s = env.p;
@@ -1827,7 +1932,7 @@ function stopWarpAt(key, snap = true) {
   const closeEnough = Math.abs(l - arr) <= Math.max(50e3, arr * 0.25);
   env.setWarp(false);
   env.v = [0, 0, 0];
-  if (snap && closeEnough) {
+  if (snap && closeEnough && !keepActualPosition) {
     env.p = [c[0] + (rel[0] / l) * arr, c[1] + (rel[1] / l) * arr, c[2] + (rel[2] / l) * arr];
     controller.position.set(env.p[0], env.p[1], env.p[2]);
   }
@@ -1843,6 +1948,7 @@ function stopWarpAt(key, snap = true) {
       else if (key===exploration.frontier?.departure.id) void performTransit('jump-frontier');
       else if (key===exploration.galaxy?.departure.id) void performTransit('jump-galaxy');
       else if (key===exploration.seven?.departure.id) void performTransit('jump-seven');
+      else if (key===exploration.roamingDeparture?.id) void performTransit('jump-roaming');
       else {
         const found=(exploration.orbitPreviews ?? []).find(x=>x.departure.id===key);
         if (found) void performTransit('jump-'+found.previewKind);
@@ -1858,6 +1964,14 @@ function stopWarpAt(key, snap = true) {
 /** 每帧：自动转向 + 曲速自动停止（含"距离变大也停"） */
 function updateNav(dt) {
   if (!nav.target) return;
+  if(nav.target.endsWith('/rendezvous')&&!explorationSite(nav.target)){
+    if(env.warpActive)env.setWarp(false);
+    if(warpPending)toggleWarp();
+    nav.target=null;nav.state='idle';nav.minDist=Infinity;
+    updateStarStatus();refreshWarpUi();
+    flashBanner('联络艇会合窗口已结束。');
+    return;
+  }
   if (explorationSite(nav.target)?.trackKey && sevenEphemerisExpired()) {
     if (env.warpActive) env.setWarp(false);
     if (warpPending) toggleWarp();
@@ -1867,35 +1981,52 @@ function updateNav(dt) {
     flashBanner('七曜星历已过期 · 请从安全航点返航。');
     return;
   }
-  const t = targetOrbit(nav.target);
-  const s = shipSystemPos();
-  const dir = [t[0] - s[0], t[1] - s[1], t[2] - s[2]];
-  const d = Math.hypot(dir[0], dir[1], dir[2]) || 1;
-  const arr = arrivalDistance(nav.target);
-
-  // 1. 自动转向（只有还没到才转；玩家手动操作时让位）
-  const manual = keys.pitchDown || keys.pitchUp || keys.rollLeft || keys.rollRight || keys.yawLeft || keys.yawRight;
-  const turnRate = env.warpActive ? 60 : nav.turnRateDeg_s;   // 曲速中转向更快，保证对准目标
-  if (nav.state !== 'arrived' && d > arr * 0.9 && !manual) {
-    controller.aimAt(dir, (turnRate * Math.PI / 180) * dt);
+  const s=shipSystemPos(),original=targetOrbit(nav.target),arr=arrivalDistance(nav.target);
+  const course=nav.course?.key===nav.target?nav.course:null;
+  if(course&&!course.result){env.warpSpeedLimit=Infinity;return;}
+  const legs=course?.result?.legs??[];
+  let intermediate=course&&course.index<legs.length-1;
+  let target=intermediate?legs[course.index]:original;
+  let dir=target.map((x,i)=>x-s[i]),d=Math.hypot(...dir)||1;
+  if(env.warpActive&&intermediate&&d<=2_000){
+    course.index++;
+    nav.minDist=Infinity;
+    intermediate=course.index<legs.length-1;
+    target=intermediate?legs[course.index]:original;
+    dir=target.map((x,i)=>x-s[i]);d=Math.hypot(...dir)||1;
+    if(!smPanel.classList.contains('hidden'))buildStarMap();
   }
-
-  // 2. 曲速自动停止 + 自动减速（不管开多快都精准停在目标）
-  if (env.warpActive) {
-    const remain = d - arr;
-    // 剩余距离越短，允许的速度越低；到到达阈值附近直接停靠（不做低速爬行）
-    env.warpSpeedLimit = Math.max(1, remain / 0.6);
-    if (remain <= Math.max(200, arr * 0.002)) {
-      stopWarpAt(nav.target);
-    } else if (d < nav.minDist) {
-      nav.minDist = d;
-      nav.state = 'arriving';
-    } else if (d > nav.minDist + Math.max(500, d * 5e-4)) {
-      // 冲过头了：距离刚开始变大就停（若离得近则贴合到到达球面）
-      stopWarpAt(nav.target, true);
+  const manual=keys.pitchDown||keys.pitchUp||keys.rollLeft||keys.rollRight||keys.yawLeft||keys.yawRight;
+  const guided=!!course&&env.warpActive&&nav.state!=='arrived';
+  if(guided&&(performance.now()-course.checkedAt>240||env.orbitingBodies)){
+    course.checkedAt=performance.now();
+    const barriers=warpObstacles(env.bodies,env.colliderRadius,CONFIG.warp.guidedRouteBuffer_m);
+    const end=intermediate?target:target.map((x,i)=>x-dir[i]*Math.min(1,arr/d));
+    if(warpSegmentBlocker(s,end,barriers)&&d>(intermediate?2000:arr+1000)){
+      if(!planSelectedWarp()){
+        stopWarpAt(nav.target,false);
+        flashBanner('航路变化，航行电脑找不到安全航线。已退出曲速。');
+      }
+      env.warpSpeedLimit=0;
+      return;
     }
-  } else {
-    env.warpSpeedLimit = Infinity;
+  }
+  const turnRate=env.warpActive?60:nav.turnRateDeg_s;
+  if(nav.state!=='arrived'&&(intermediate||d>arr*.9)&&(guided||!manual))controller.aimAt(dir,turnRate*Math.PI/180*dt);
+  if(!env.warpActive){env.warpSpeedLimit=Infinity;return;}
+  const align=(dir[0]*controller.forward.x+dir[1]*controller.forward.y+dir[2]*controller.forward.z)/d;
+  if(guided&&align<.9999935){env.warpSpeedLimit=0;return;}
+  const remain=d-(intermediate?0:arr);
+  env.warpSpeedLimit=Math.max(1,remain/.6);
+  if(!intermediate&&nav.target.endsWith('/rendezvous')&&d>=MEET.min_m&&d<=17_000){
+    // A moving rendezvous may outrun warp taper. Exit in the permitted band and match velocity in place.
+    stopWarpAt(nav.target,true,true);
+  }else if(!intermediate&&remain<=Math.max(200,arr*.002)){
+    stopWarpAt(nav.target,true,guided);
+  }else if(d<nav.minDist){
+    nav.minDist=d;nav.state='arriving';
+  }else if(!guided&&d>nav.minDist+Math.max(500,d*5e-4)){
+    stopWarpAt(nav.target,true);
   }
 }
 
@@ -2046,17 +2177,20 @@ function toggleWarp() {
     updateStarStatus();
     buildStarMap();
   }
-  if (env.orbitingBodies && nav.target) {
+  if (nav.target) {
     if (explorationSite(nav.target)?.trackKey && sevenEphemerisExpired()) {
       flashBanner('七曜星历已过期；请使用返航航点。');
       return;
     }
-    const hit=cruiseSurfaceBlocker(env.p,targetOrbit(nav.target),arrivalDistance(nav.target),env.bodies,nav.target,env.colliderRadius);
-    if (hit) {
-      const label=hit.body.profile?.name ?? '天体';
-      flashBanner(`直线航路被 ${label} 遮挡。请手动从侧面绕开后再开启曲速。`);
-      return;
+    if(!planSelectedWarp()){
+      flashBanner('航行电脑找不到安全航线。请换目标或先移到开阔处。');
+      updateStarStatus();return;
     }
+    if(nav.course.result.alreadyThere){
+      nav.state='arrived';
+      updateStarStatus();flashBanner('已在目标的安全抵达范围。');return;
+    }
+    setTimeScale(1);
   }
   // 高度限制：不能在贴地时启动曲速（否则视角一转就埋进地里）
   const minAlt = CONFIG.warp.minAltitude_m ?? 300;
@@ -2351,6 +2485,7 @@ window.__starmap = {
   focusPlanet, focusShip, selectTarget, resetSystemView, drawStarMap,
   hits: () => smHits,
   state: () => ({ focus: smFocus, sel: smShipSel, expanded: smDockExpanded }),
+  plannedRoute:()=>nav.course?.key===nav.target&&nav.course?.result?{...nav.course.result,index:nav.course.index}:null,
 };
 
 // ---------------- 输入
@@ -2371,9 +2506,12 @@ function fmtTimeScale(v) {
 }
 function setTimeScale(v) {
   timeAccel = env.orbitingBodies ? 1 : docking.limitTimeScale(Math.max(0.1, Math.min(100000, Number(v) || 1)));
-  el.time.textContent = fmtTimeScale(timeAccel);
+  setText(el.time,fmtTimeScale(timeAccel));
+  const reset=document.getElementById('time-reset');
+  if(reset)reset.hidden=timeAccel===1;
   opsMenu?.render();
 }
+document.getElementById('time-reset').addEventListener('click',()=>setTimeScale(1));
 function stepTimeScale(dir) {
   const next = dir > 0
     ? TIME_SCALES.find((v) => v > timeAccel + 1e-9)
@@ -2506,6 +2644,11 @@ const tutorial = new FirstOfficerTutorial({
     if (smPanel.classList.contains('hidden')) document.getElementById('starmap-btn').click();
   },
 });
+const displayPrefs=bindDisplayPreferences({
+  root:document.documentElement,scale:document.querySelector('[data-ui-scale]'),
+  toggle:document.querySelector('[data-fullscreen-toggle]'),api:window.shipAPI,storage:window.localStorage,
+});
+document.querySelector('#pause-menu [data-reset]').addEventListener('click',()=>displayPrefs.reset());
 const pauseMenu = new PauseMenu({
   dialog: document.getElementById('pause-menu'),
   canPause: () => planetReady && !NO_INPUT,
@@ -2520,8 +2663,18 @@ const pauseMenu = new PauseMenu({
   },
   onVolume: (volumes) => shipAudio.setVolumes(volumes),
   onTutorial: () => { if (!lanPeers) tutorial.reopen(); },
+  onTitle: async () => {
+    if (explorationBusy) throw new Error('正在保存探索记录，请稍后重试。');
+    const result = await window.shipAPI?.leaveFlight?.();
+    if (window.shipAPI && !result?.ok) throw new Error('正在写入或连接，请稍后重试。');
+    const url = new URL(location.href);
+    for (const key of ['ship', 'noinput', 'starmap', 'perf', 'combattest']) url.searchParams.delete(key);
+    url.hash = '';
+    location.replace(url.href);
+  },
 });
 window.addEventListener('keydown', (e) => {
+  if(e.key==='F10'&&!NO_INPUT){e.preventDefault();setTimeScale(1);return;}
   if (NO_INPUT || globalThis.document?.getElementById('black-hole-optical-dialog')?.open) return;
   if (blackHoleFilmStart!==null) {
     if(e.key==='Escape'){e.preventDefault();stopBlackHoleFilm();}
@@ -2530,10 +2683,12 @@ window.addEventListener('keydown', (e) => {
   if (pauseMenu.handleKey(e) || paused || e.repeat) return;
   // 输入框内不拦截按键（星图搜索）
   const tag = e.target?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable ||
+      (tag==='BUTTON'&&(e.key===' '||e.key==='Enter'))) return;
   const rawKey = eventKey(e);
   if (rawKey == null) return;
   if (rawKey === 'escape') {
+    if(freeMissionBoard.isOpen()){freeMissionBoard.close();e.preventDefault();return;}
     if (opsMenu.handleKey(rawKey)) return;
     if (!smPanel.classList.contains('hidden')) {
       smPanel.classList.add('hidden');
@@ -2874,9 +3029,9 @@ function setText(node, text) {
 let exploration = null, explorationBusy = false, renderFederationService = null;
 const solBodies=env.bodies, solPrimary=env.primary, solFleet=[];
 let neighborVisuals=null,terrainIntent=null,terrainDetail=null,orbitalWeatherLayer=null,galaxySceneSystem=null,sevenSceneClock=null,blackHoleClock=null,blackHoleExterior=null;
-const activeSurveySystem=()=>[exploration?.neighbor,exploration?.frontier,galaxySceneSystem ?? exploration?.orbitPreviewLocal ?? exploration?.sevenLocal ?? exploration?.galaxyLocal]
+const activeSurveySystem=()=>[exploration?.neighbor,exploration?.frontier,galaxySceneSystem ?? exploration?.roamingLocal ?? exploration?.orbitPreviewLocal ?? exploration?.sevenLocal ?? exploration?.galaxyLocal]
   .find(sys=>sys && sys.id===exploration.region) ?? null;
-const orbitPreviewButtons={lagrange:'exp-lagrange-route',relativity:'exp-relativity-route',kerr:'exp-kerr-route',compact:'exp-compact-route'};
+const orbitPreviewButtons={lagrange:'exp-lagrange-route',relativity:'exp-relativity-route',kerr:'exp-kerr-route',compact:'exp-compact-route',chaos:'exp-chaos-route'};
 const blackHoleModelLabel=profile=>profile.spin>0?'旋转黑洞 · Kerr':'非旋转黑洞';
 const otherRegion=()=>!!activeSurveySystem();
 const sevenEphemerisExpired=()=>!!sevenSceneClock && sevenSceneClock.elapsed(env.time)>=sevenSceneClock.duration_s;
@@ -2965,7 +3120,7 @@ function applyExplorationRegion() {
     const planetsHere=sys.planets ?? [sys.planet];
     if (sys.derivedGalaxy) galaxySceneSystem=sys;
     const startTime=env.time, wall=Date.now()/1000;
-    const track=sys.sevenDemo ? compileSevenTrack(sys.sevenTrack) : sys.physicsDemo ? compileOrbitPreview(sys) : null;
+    const track=sys.previewKind==='roaming' ? compileRoamingFlight(sys) : sys.sevenDemo ? compileSevenTrack(sys.sevenTrack) : sys.physicsDemo ? compileOrbitPreview(sys) : null;
     if(sys.optics)blackHoleClock=simTime=>Math.max(0,wall-sys.epoch_s)+simTime-startTime;
     if (track) sevenSceneClock={duration_s:track.duration_s,
       elapsed:simTime=>Math.max(0,wall-sys.epoch_s)+(simTime-startTime)};
@@ -3010,11 +3165,17 @@ function applyExplorationRegion() {
       const radius=(p.visualRadius_m ?? p.radius_m)-(p.terrain ? p.terrain.continentAmp+p.terrain.detailAmp+100 : 0);
       const material=['luminous','black-hole','orbit-probe'].includes(p.kind) ? new MeshBasicMaterial({color:p.color})
         : new MeshStandardMaterial({color:p.color,roughness:1});
-      const mesh=new Mesh(new SphereGeometry(radius,48,32),material);
+      const rockSpec=orbitalRockSpec(p,sys);
+      const appearance=rockSpec ? createOrbitalRockAppearance(rockSpec,material) : null;
+      const mesh=new Mesh(new SphereGeometry(radius,rockSpec?96:48,rockSpec?64:32),material);
       mesh.name=p.id;
-      return {mesh,position:p.orbitPos_m};
+      return {mesh,position:p.orbitPos_m,radius_m:p.radius_m,appearance};
     });
     if (!sys.sevenDemo && !sys.physicsDemo) {
+      if (sys.star && env.primary) {
+        // Local phases follow the visible star instead of Sol's arbitrary light direction.
+        sun.position.set(...sys.star).sub(new Vector3(...env.primary.center)).normalize().multiplyScalar(1e5);
+      }
       const star=new Mesh(new SphereGeometry(sys.starRadius_m ?? FRONTIER_STAR_RADIUS_m,24,16),new MeshBasicMaterial({color:0xffd398}));
       star.name=sys.id+'-star';
       nodes.push({mesh:star,position:sys.star});
@@ -3023,12 +3184,13 @@ function applyExplorationRegion() {
   } else if (!away && env.bodies!==solBodies) {
     env.bodies=solBodies; env.primary=solPrimary;
     galaxySceneSystem=null; sevenSceneClock=null; blackHoleClock=null; env.orbitingBodies=null;
+    sun.position.copy(sunDir).multiplyScalar(1e5);
     for (const ship of solFleet) ship.group.visible=!ship.dead;
     aiShips.push(...solFleet.splice(0));
     for (const ps of planets.values()) ps.root.visible=ps.started;
     solarView.group.visible=true;
-    if (neighborVisuals) for (const {mesh} of neighborVisuals) {
-      scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose();
+    if (neighborVisuals) for (const {mesh,appearance} of neighborVisuals) {
+      scene.remove(mesh); appearance?.dispose(); mesh.geometry.dispose(); mesh.material.dispose();
     }
     neighborVisuals=null;
   }
@@ -3107,6 +3269,183 @@ function scienceObjective() {
 
 let galaxyButtonsKey='', galaxySurveyNotice='';
 const planetArchive=id=>exploration?.galaxySurveys.find(row=>row.id===id);
+const civilizationRecord=id=>exploration?.civilizationRecords?.find(r=>r.id===id);
+const catalogLane=local=>!!local&&local.id===exploration?.galaxy?.id;
+let rendezvousMesh=null;
+function localRendezvous(visual=false){
+  const system=activeSurveySystem();
+  if(!catalogLane(system))return [];
+  const t=Date.now();
+  return (exploration.civilizationRecords??[]).flatMap(row=>{
+    if(!row.rendezvous)return [];
+    const planet=system.planets.find(p=>p.id===row.id);
+    const target=rendezvousTarget(planet,row.rendezvous,t,visual);
+    return target?[{planet,row,target}]:[];
+  });
+}
+function rendezvousVelocityMatch(){
+  if(nav.state!=='arrived'||env.warpActive||warpPending||env.orbitHold||env.groundContact||autopilot.mode!=='none'||
+    env.impulseActive||env.impulseBraking||rcsGear!==0||docking.busy)return null;
+  const t=localRendezvous().find(r=>r.target.id===nav.target)?.target;
+  return t&&Math.hypot(...env.p.map((x,i)=>x-t.orbitPos_m[i]))<=2*MEET.max_m?t.orbitVelocity_m_s:null;
+}
+function updateRendezvousVisual(){
+  const view=env.warpActive?null:localRendezvous(true)
+    .map(r=>({...r,range:Math.hypot(...env.p.map((x,i)=>x-r.target.orbitPos_m[i]))}))
+    .filter(r=>r.range<MEET.visibility_m).sort((a,b)=>a.range-b.range)[0];
+  if(!view){if(rendezvousMesh)rendezvousMesh.visible=false;return;}
+  if(!rendezvousMesh){
+    rendezvousMesh=new Group();
+    rendezvousMesh.name='civilian-rendezvous-vessel';
+    const design=new MeshStandardMaterial({color:0x557f86,metalness:.58,roughness:.37,emissive:0x122e36});
+    const pods=new MeshStandardMaterial({color:0xeee0c5,metalness:.35,roughness:.54});
+    const lights=new MeshBasicMaterial({color:0x95fff0});
+    const piece=(shape,material,scale,pos)=>{
+      const m=new Mesh(shape,material);m.scale.set(...scale);m.position.set(...pos);rendezvousMesh.add(m);
+    };
+    piece(new SphereGeometry(1,24,16),design,[78,31,157],[0,0,0]);
+    piece(new BoxGeometry(1,1,1),design,[234,24,82],[0,-12,-30]);
+    for(const x of [-111,111]){
+      piece(new SphereGeometry(1,18,12),pods,[22,24,76],[x,-9,-58]);
+      piece(new SphereGeometry(1,12,8),lights,[5,4,5],[x,8,-122]);
+    }
+    piece(new SphereGeometry(1,18,12),lights,[35,9,16],[0,24,57]);
+    scene.add(rendezvousMesh);
+  }
+  rendezvousMesh.visible=true;
+  rendezvousMesh.userData.targetId=view.target.id;
+  rendezvousMesh.position.set(...view.target.orbitPos_m).sub(camWorld);
+  const forward=new Vector3(...view.target.orbitVelocity_m_s).normalize();
+  rendezvousMesh.quaternion.setFromUnitVectors(new Vector3(0,0,1),forward);
+}
+function renderRendezvousControls(selected,blocked){
+  const panel=document.getElementById('exp-civ-meeting');
+  const active=localRendezvous(), record=selected&&civilizationRecord(selected.id);
+  const current=active.find(r=>r.target.id===nav.target||r.planet.id===selected?.id)??active[0];
+  const showOffer=!!record?.canRendezvous&&!record.rendezvous;
+  panel.hidden=!current&&!showOffer&&!record?.rendezvous;
+  if(panel.hidden)return;
+  panel.dataset.planetId=current?.planet.id??selected?.id??'';
+  const actions={arrange:showOffer&&!current,course:!!current,meet:!!current,depart:!!current};
+  for(const [choice,visible] of Object.entries(actions)){
+    const button=document.getElementById('exp-meeting-'+choice);
+    button.hidden=!visible;
+    button.disabled=blocked || (choice==='arrange'&&!canResearchCivilization(selected,env.p,env.v,corridorSublight()))
+      || (choice==='meet'&&!canCompleteRendezvous(current?.target,env.p,env.v,corridorSublight()));
+  }
+  const range=current&&Math.hypot(...env.p.map((x,i)=>x-current.target.orbitPos_m[i]));
+  const relative=current&&Math.hypot(...env.v.map((x,i)=>x-current.target.orbitVelocity_m_s[i]));
+  setText(document.getElementById('exp-meeting-status'),current?
+    `民用联络艇 · 距离 ${(range/1000).toFixed(1)} km · 相对速度 ${Math.round(relative)} m/s · 保持 7–24 km，≤120 m/s`
+    : record?.rendezvous?.outcome==='met'?'已完成民用联络艇会合，无需登舰。':record?.rendezvous?.outcome==='withdrawn'?'已通知对方取消会合。'
+      :record?.rendezvous?'会合窗口已结束。':'对方同意安排民用联络艇。舰长可选择会合或继续航行。');
+}
+async function handleRendezvous(choice){
+  const id=document.getElementById('exp-civ-meeting').dataset.planetId,local=activeSurveySystem();
+  const planet=catalogLane(local)&&local.planets.find(p=>p.id===id);
+  if(!planet||patrolBlocked())return;
+  if(choice==='course'){
+    const target=localRendezvous().find(r=>r.planet.id===id)?.target;
+    if(target)driveChartTo(target.id);
+    return;
+  }
+  explorationBusy=true;galaxySurveyNotice='';renderGalaxy();
+  try{
+    const result=await window.shipAPI.explorationCommand('civilization-rendezvous',{...galaxyTelemetry(planet),choice});
+    if(!result?.ok){galaxySurveyNotice=result?.error??'未保存会合。';return;}
+    exploration=result.state;
+    if(choice!=='arrange'&&nav.target===planet.id+'/rendezvous'){
+      nav.target=planet.id;nav.state='arrived';nav.minDist=Infinity;
+    }
+    buildStarMap();updateStarStatus();
+  }catch{galaxySurveyNotice='未保存会合。';}
+  finally{explorationBusy=false;renderGalaxy();}
+}
+let signalLane='', receiversTried=new Set(), receiverBusy=false;
+function galaxyTelemetry(planet){
+  return {id:planet.id,position:env.p.slice(),velocity:env.v.slice(),sublight:corridorSublight(),
+    orbitTime_s:env.bodies.find(b=>b.key===planet.id)?.orbitTime_s?.(env.time)};
+}
+function listenDuringFlyby(local){
+  const lane=catalogLane(local)?local.id:'';
+  if(lane!==signalLane){signalLane=lane;receiversTried=new Set();}
+  if(!lane||paused||explorationBusy||receiverBusy||!window.shipAPI)return;
+  const inRange=local.planets.filter(p=>inReceiverRange(p,env.p));
+  for(const id of receiversTried)if(!inRange.some(p=>p.id===id))receiversTried.delete(id);
+  const planet=inRange.find(p=>!receiversTried.has(p.id)&&!civilizationRecord(p.id)?.signal);
+  if(!planet)return;
+  receiversTried.add(planet.id);receiverBusy=true;
+  window.shipAPI.explorationCommand('listen-civilization',galaxyTelemetry(planet)).then(r=>{
+    const signal=r?.state?.radio;
+    if(!r?.ok)return;
+    if(!signal||signalLane!==lane||exploration.region!==lane)return;
+    const records=exploration.civilizationRecords??[], found=records.find(r=>r.id===signal.id);
+    exploration={...exploration,civilizationRecords:found
+      ? records.map(r=>r.id===signal.id?{...r,signal:true}:r) : [...records,signal]};
+    flashBanner(`舰长，${planet.name} 检出重复航天讯号。来源未核实。`);
+  }).catch(()=>{}).finally(()=>{receiverBusy=false;});
+}
+async function researchCivilization(){
+  const planet=activeGalaxyPlanet();
+  if(!planet||!catalogLane(activeSurveySystem())||patrolBlocked()||
+    !canResearchCivilization(planet,env.p,env.v,corridorSublight()))return;
+  explorationBusy=true;galaxySurveyNotice='';renderGalaxy();
+  try{
+    const r=await window.shipAPI.explorationCommand('research-civilization',galaxyTelemetry(planet));
+    if(!r?.ok){galaxySurveyNotice=r?.error??'复测未保存。';return;}
+    exploration=r.state;
+    const result=civilizationRecord(planet.id);
+    galaxySurveyNotice=result?.study?'远距研究已确认文明，已归档首位研究者。不是已建立外交接触。'
+      :'第一视线已记录。请沿轨道横移至少 25 公里后复测。';
+    document.getElementById('exp-galaxy-brief').open=true;
+  }catch{galaxySurveyNotice='复测未保存，请重试。';}
+  finally{explorationBusy=false;renderGalaxy();}
+}
+const diplomacyLabels={
+  waiting:'通讯官：已发出问候，等待对方回讯。',
+  declined:'对方明确拒绝往来。舰桥已归档，不再重呼，不影响航行。',
+  withdrawn:'舰长礼貌结束通讯。保留研究档案，未建立正式接触。',
+};
+function diplomacyText(record){
+  const d=record.diplomacy;
+  if(!d)return record.study.canHail?'已找到可用通讯频道。须由舰长主动呼叫。':'未找到可双向联络的频道，保持被动观察。';
+  if(d.stage==='confirmed')return d.channel==='restricted'
+    ? '双方已完成有限身份交换。对方只同意远距通讯，未允许接近。'
+    : '双方已确认身份并交换通讯协议。未授权靠近或登舰。';
+  if(d.stage==='offered')return d.channel==='restricted'?'对方只同意远距交换身份，不允许接近。'
+    : d.canDiscussRendezvous?'对方邀请交换身份，表示可在后续通讯中商谈会合。'
+    :'对方邀请交换身份，仅提供远距通讯。';
+  return diplomacyLabels[d.stage]??'';
+}
+function renderCivilizationChannel(record,inRange,blocked){
+  const panel=document.getElementById('exp-civ-channel');
+  panel.hidden=!record?.study;
+  if(panel.hidden)return;
+  const d=record.diplomacy;
+  const ready=d?.stage==='waiting'&&Date.now()>=d.readyAt_ms;
+  const actions={hail:!d&&record.study.canHail,receive:d?.stage==='waiting',exchange:d?.stage==='offered',withdraw:d?.stage==='offered'};
+  for(const [choice,visible] of Object.entries(actions)){
+    const button=document.getElementById('exp-civ-'+choice);
+    button.hidden=!visible;
+    button.disabled=blocked||!inRange||(choice==='receive'&&!ready);
+  }
+  setText(document.getElementById('exp-civ-channel-status'),diplomacyText(record)+(Object.values(actions).some(Boolean)&&!inRange
+    ? ' 返回安全通讯轨道再操作。' : ''));
+}
+async function contactCivilization(choice){
+  const planet=activeGalaxyPlanet(),r=planet&&civilizationRecord(planet.id);
+  if(!r?.study||!catalogLane(activeSurveySystem())||patrolBlocked()
+    ||!canResearchCivilization(planet,env.p,env.v,corridorSublight()))return;
+  explorationBusy=true;galaxySurveyNotice='';renderGalaxy();
+  try {
+    const res=await window.shipAPI.explorationCommand('civilization-channel',{...galaxyTelemetry(planet),choice});
+    if(res?.ok){
+      exploration=res.state;
+      if(choice==='receive'||choice==='exchange')flashBanner(diplomacyText(civilizationRecord(planet.id)));
+    }else galaxySurveyNotice=res?.error??'通讯未保存。';
+  }catch {galaxySurveyNotice='通讯未保存，请重试。';}
+  finally {explorationBusy=false;renderGalaxy();}
+}
 const activeGalaxyPlanet=()=>activeSurveySystem()?.planets?.find(p=>p.id===nav.target);
 const terrainCandidate=()=>activeSurveySystem()?.planets?.find(p=>p.kind==='rock' && p.id===(terrainIntent ?? nav.target));
 function toggleTerrainIntent() {
@@ -3151,7 +3490,7 @@ function updateTerrainInspection(now,camera) {
 }
 async function surveyGalaxyPlanet() {
   const planet=activeGalaxyPlanet();
-  if (!planet || patrolBlocked() || planetArchive(planet.id)
+  if (!planet || patrolBlocked() || planetArchive(planet.id)?.version===2
       || !canSurveyPlanet(planet,env.p,env.v,corridorSublight())) return;
   explorationBusy=true; galaxySurveyNotice=''; renderGalaxy();
   try {
@@ -3168,6 +3507,7 @@ async function surveyGalaxyPlanet() {
 }
 function driveChartTo(key) {
   if (patrolBlocked()) return;
+  if(smPanel.dataset.layer==='galaxy')setChartMode('local');
   if (!otherRegion()) {
     const q=gameToHelio(targetOrbit(key));
     smFocus=null; smView.zoom=900;
@@ -3308,6 +3648,10 @@ function openBlackHoleOptics() {
   }
   handle=requestAnimationFrame(frameOptics);
 }
+const orbitalAdvisories=createWeatherAdvisories();
+const seasonText={spring:'春季',summer:'夏季',autumn:'秋季',winter:'冬季',muted:'季节变化弱',
+  'warm-orbit':'较暖轨道段','cool-orbit':'较冷轨道段'};
+const precipitationText={none:'无明显降水',rain:'降雨',snow:'降雪'};
 function renderGalaxy() {
   const panel=document.getElementById('exp-galaxy');
   const next=exploration.galaxy, local=activeSurveySystem()?.derivedGalaxy ? activeSurveySystem() : null, away=otherRegion();
@@ -3329,20 +3673,23 @@ function renderGalaxy() {
   const filmButton=document.getElementById('exp-black-hole-film');
   filmButton.hidden=!local?.optics;filmButton.disabled=opticsButton.disabled;
   const buttons=document.getElementById('exp-galaxy-planets');
+  listenDuringFlyby(local);
   if (panel.hidden) return;
   renderTerrainInspection();
   setText(document.getElementById('exp-galaxy-state'),local
     ? local.previewKind==='relativity' ? '弦渊 · 黑洞探针观测 · 仅限安全观测点'
       : local.optics ? `${local.name} · ${local.optics.feeding===0 ? '未见吸积盘' : local.optics.feeding<.1 ? '弱吸积' : '可见吸积盘'} · 仅限安全观测点`
+      : local.previewKind==='roaming' ? (sevenEphemerisExpired()?'流浪行星 · 本地星历到期，可返航':local.name+' · 移动目标')
+      : local.previewKind==='chaos' ? (sevenEphemerisExpired()?'离弦 · 星历过期，可返航':'离弦 · 混沌三星 · 七年演化星历')
       : local.previewKind==='lagrange' ? '拉格朗日椭圆解 · 三星同形缩放'
       : local.sevenDemo
       ? `${local.name} · ${sevenEphemerisExpired() ? '星历过期，请返航' : '七颗恒星 · 共用有限星历'}`
       : `${local.name} · ${local.planets.length} 颗行星 · 已到访，未完成探索`
     : `${next.name} · ${next.planetCount} 颗行星 · ${exploration.galaxyVisited ? '已到访，未完成探索' : '尚未到访'}`);
   const key=local?.id ?? '';
+  const targets=local?.optics ? local.navigation : [...(local?.navigation ?? []),...(local?.planets ?? [])];
   if (key!==galaxyButtonsKey) {
     galaxyButtonsKey=key;
-    const targets=local?.optics ? local.navigation : (local?.planets ?? []);
     buttons.replaceChildren(...targets.map(p=>{
       const b=document.createElement('button');
       b.type='button'; b.textContent=p.name; b.dataset.galaxyPlanet=p.id;
@@ -3352,10 +3699,10 @@ function renderGalaxy() {
   }
   const blocked=patrolBlocked(), selected=activeGalaxyPlanet();
   for (let i=0;i<buttons.children.length;i++) {
-    const b=buttons.children[i], p=local.optics?local.navigation[i]:local.planets[i];
-    b.disabled=blocked || (!!local.sevenDemo && sevenEphemerisExpired());
+    const b=buttons.children[i],p=targets[i];
+    b.disabled=blocked || (!!p.trackKey && sevenEphemerisExpired());
     b.setAttribute('aria-pressed',String(selected?.id===p.id));
-    setText(b,(local.sevenDemo||local.physicsDemo) ? p.name : p.name+(planetArchive(p.id) ? ' · 已测绘' : ' · 未测绘'));
+    setText(b,(local.sevenDemo||local.physicsDemo) ? p.name : p.name+(civilizationRecord(p.id)?.study?' · 文明确认':civilizationRecord(p.id)?.signal?' · 收到信号':planetArchive(p.id) ? ' · 已测绘' : ' · 未测绘'));
   }
   const scan=document.getElementById('exp-galaxy-survey'), feedback=document.getElementById('exp-galaxy-survey-status');
   const brief=document.getElementById('exp-galaxy-brief');
@@ -3364,23 +3711,52 @@ function renderGalaxy() {
   const result=resultPlanet && planetArchive(resultPlanet.id);
   const eligible=selected && canSurveyPlanet(selected,env.p,env.v,corridorSublight());
   scan.hidden=feedback.hidden=!local || !!local?.sevenDemo || !!local?.physicsDemo;
-  scan.disabled=blocked || !eligible || !!selectedRecord;
+  scan.disabled=blocked || !eligible || selectedRecord?.version===2;
+  const research=document.getElementById('exp-civ-research');
+  const known=selected&&civilizationRecord(selected.id);
+  research.hidden=!catalogLane(local)||!selectedRecord?.data?.evidence||selectedRecord.data.evidence==='no-confirmed-signals'||!!known?.study;
+  research.disabled=blocked||!canResearchCivilization(selected,env.p,env.v,corridorSublight());
+  const researchOrbit=document.getElementById('exp-civ-orbit');
+  researchOrbit.hidden=research.hidden||!known?.hasSample;
+  researchOrbit.disabled=blocked||env.nearestBody()?.body?.key!==selected?.id||!!env.orbitHold||autopilot.mode!=='none';
+  setText(research,known?.hasSample?'采集第二视线':'开始文明远距研究');
+  renderCivilizationChannel(catalogLane(local)?known:null,!research.disabled,blocked);
+  renderRendezvousControls(catalogLane(local)?selected:null,blocked);
   brief.hidden=!result;
-  if (!local) { document.getElementById('exp-orbital-weather').hidden=true; return; }
+  if (!local) { document.getElementById('exp-orbital-weather').hidden=true; orbitalAdvisories({}); return; }
   setText(feedback,galaxySurveyNotice || (!selected ? '选中一颗行星后可设航线。'
-    : selectedRecord ? '已完成基础测绘；尚未深研或上传。'
+    : selectedRecord?.version===2 ? '行星档案已归档；异常信号不代表已确认文明。'
+    : selectedRecord ? '已有基础读数，飞回测绘范围可补录大气与温差。'
     : eligible ? '已进入安全测绘范围，可保留基础读数。'
     : `飞抵选中的行星，退出曲速并将速度降至 ${PLANET_SURVEY.maxSpeed_mps} m/s 以下。`));
   const weather=document.getElementById('exp-orbital-weather'), reading=orbitalWeatherLayer?.stats();
-  const obs=reading?.resident && overflightObservation(local.planets.find(p=>p.id===reading.planetId),env.p,reading.step);
+  const planet=reading?.resident && local.planets.find(p=>p.id===reading.planetId);
+  const obs=planet&&!env.warpActive&&!warpPending&&overflightObservation(planet,env.p,reading.step,reading.seasonTime_s);
   weather.hidden=!obs;
   if(obs) {
     const hh=String(Math.floor(obs.minute/60)).padStart(2,'0'),mm=String(obs.minute%60).padStart(2,'0');
     const latitude=`${obs.latitude_deg<0?'南':'北'}纬 ${Math.round(Math.abs(obs.latitude_deg))}°`;
-    setText(weather,`轨道气象通报 · 舰下点${latitude} · 当地 ${hh}:${mm} · 温度估算 ${Math.round(obs.K-273.15)} °C`);
+    const precip=precipitationText[obs.precipitation];
+    const rate=obs.precipitation==='none'?'':` ${obs.precipitation_mm_h.toFixed(1)} 毫米/小时${obs.precipitation==='snow'?'（液态折算）':''}`;
+    const hazard=obs.hazard==='snowstorm'?'强风雪':'强降雨伴大风';
+    setText(weather,`轨道气象通报 · 舰下点${latitude} · 当地 ${hh}:${mm} · ${seasonText[obs.season]} · ${Math.round(obs.K-273.15)} °C（估算） · ${precip}${rate}${obs.hazard?' · '+hazard:''}`);
+    if(!patrolBlocked()&&orbitalAdvisories({planetId:planet.id,step:reading.step,hazard:obs.hazard,now:performance.now()}))
+      flashBanner(`舰长，${planet.name} 舰下区域观测到${hazard}；如需派穿梭机，请避开该区。`);
+  } else orbitalAdvisories({});
+  if (result) {
+    const {environment:e,evidence}=result.data;
+    const ground=e?.classId==='giant'?'参考层重力':'表面重力';
+    const basic=`${resultPlanet.name} · 半径 ${Math.round(result.data.radius_m/1000)} km · ${ground} ${(result.data.gravity_mm_s2/1000).toFixed(1)} m/s²`;
+    const air={'nitrogen-oxygen':'氮氧','hydrogen-helium':'氢氦','carbon-dioxide':'二氧化碳',trace:'近真空'};
+    const signals={'orbital-transmissions':'截获重复轨道讯号，来源未核实','structured-patterns':'检测到有规律的异常，建议复测','no-confirmed-signals':'本次未确认异常信号'};
+    const details=e?` · ${PLANET_CLASS[e.classId]} · ${air[e.air]}大气${e.classId==='giant'?'（以 100 kPa 为参考层）':` ${e.pressure_kPa} kPa`} · ${e.classId==='giant'?'参考温度':'估算均温'} ${Math.round(e.mean_K-273.15)} °C${e.dayNight_K===null?'':` · 估算昼夜温差 ${e.dayNight_K} °C`} · ${signals[evidence]}`:'';
+    const civil=civilizationRecord(resultPlanet.id),study=civil?.study;
+    const contact=civil?.diplomacy;
+    const habitat={surface:'地表聚落','subsurface-ocean':'冰壳下聚落','deep-crust':'深地层聚落','cloud-layer':'大气浮空聚落'};
+    const feature={'inherited-infrastructure':'有继承设施的迹象','tidal-pulse':'活动与潮汐同步','pressure-band-colonies':'聚落随气压带迁移'};
+    const summary=study?` · 首位研究者：${study.observer.slice(0,8).toUpperCase()} · 远距研究确认${habitat[study.habitat]}${study.observation?'，'+feature[study.observation]:''} · ${contact?.stage==='confirmed'?`首次通讯接触：${contact.observer.slice(0,8).toUpperCase()}（${contact.channel==='restricted'?'有限身份交换':'双方身份交换'}）`:'尚未建立外交接触'}`:'';
+    setText(document.getElementById('exp-galaxy-brief-result'),basic+details+summary);
   }
-  if (result) setText(document.getElementById('exp-galaxy-brief-result'),
-    `${resultPlanet.name} · 半径 ${Math.round(result.data.radius_m/1000)} km · 表面重力 ${(result.data.gravity_mm_s2/1000).toFixed(1)} m/s²`);
 }
 let compactUploadNotice='';
 function renderCompactMission() {
@@ -3397,9 +3773,29 @@ function renderCompactMission() {
 function renderScience() {
   if (!exploration) return;
   renderGalaxy();renderCompactMission();
+  document.getElementById('exp-roaming-trace').hidden=!exploration.fieldwork?.uploaded;
+  document.getElementById('exp-roaming-locate').disabled=patrolBlocked();
+  const roamingRoute=document.getElementById('exp-roaming-route');
+  roamingRoute.hidden=!exploration.roamingDeparture||otherRegion();
+  roamingRoute.disabled=patrolBlocked();
   const objective = document.getElementById('exp-objective');
   const course = document.getElementById('exp-course');
   const action = document.getElementById('exp-action');
+  const jobs=document.getElementById('exp-free-jobs');
+  jobs.hidden=!exploration.freeRoam;
+  jobs.disabled=!!explorationBusy;
+  if(exploration.freeRoam)freeMissionBoard.update(exploration.crewMissions??[],{acceptAvailable:!patrolBlocked()});
+  if(exploration.freeRoam){
+    const local=activeSurveySystem(), neighboring=local?.id===exploration.neighbor?.id;
+    setText(objective,local?`${local.name} · 已到访，自由调查`:'单人自由探索 · 在银河总览选未知星区，无需领取委托。');
+    course.hidden=false;course.disabled=patrolBlocked();
+    setText(course,local?'定位返回太阳系航点':'打开银河总览');
+    action.hidden=!neighboring||!!exploration.fieldwork?.uploaded;
+    action.disabled=patrolBlocked()||(!exploration.fieldwork&&!planetSurveyRange(exploration.neighbor.planet,env.p));
+    setText(action,exploration.fieldwork?'舰上上传邻星系测绘':'扫描邻星系行星');
+    return;
+  }
+  action.hidden=false;
   const step = scienceObjective();
   const reachable = !step.automatic && !env.warpActive && !warpPending && (step.remote || (step.command === 'scan-site'
     ? siteInRange(exploration.site, env.p) : step.command === 'scan-neighbor'
@@ -4135,6 +4531,17 @@ function startSciencePanel() {
   });
   document.getElementById('exp-terrain-intent').addEventListener('click',toggleTerrainIntent);
   document.getElementById('exp-terrain-orbit').addEventListener('click',startTerrainOrbit);
+  for(const choice of ['arrange','course','meet','depart'])
+    document.getElementById('exp-meeting-'+choice).addEventListener('click',()=>void handleRendezvous(choice));
+  for(const choice of ['hail','receive','exchange','withdraw'])
+    document.getElementById('exp-civ-'+choice).addEventListener('click',()=>void contactCivilization(choice));
+  document.getElementById('exp-civ-orbit').addEventListener('click',()=>{
+    const planet=activeGalaxyPlanet(), record=planet&&civilizationRecord(planet.id);
+    if(!planet||!record?.hasSample||record.study||patrolBlocked()||env.orbitHold||autopilot.mode!=='none'||
+      env.nearestBody()?.body?.key!==planet.id)return;
+    if(autopilot.startOrbit(researchOrbitAltitude(planet)))flashBanner('正在转入文明观测轨道。与首条视线拉开距离后，选择复测。');
+  });
+  document.getElementById('exp-civ-research').addEventListener('click',()=>void researchCivilization());
   document.getElementById('exp-galaxy-survey').addEventListener('click',()=>void surveyGalaxyPlanet());
   document.getElementById('exp-galaxy-route').addEventListener('click',()=>{
     if (exploration?.galaxy && !otherRegion()) driveChartTo(exploration.galaxy.departure.id);
@@ -4148,6 +4555,23 @@ function startSciencePanel() {
       if (preview && !otherRegion())driveChartTo(preview.departure.id);
     });
   }
+  document.getElementById('exp-roaming-route').addEventListener('click',()=>{
+    if(exploration?.roamingDeparture&&!otherRegion())driveChartTo(exploration.roamingDeparture.id);
+  });
+  document.getElementById('exp-roaming-locate').addEventListener('click',async()=>{
+    if(!exploration?.fieldwork?.uploaded||patrolBlocked())return;
+    const out=document.getElementById('exp-roaming-status');
+    explorationBusy=true;renderScience();
+    try{
+      const r=await window.shipAPI.explorationCommand('trace-roaming');
+      if(!r?.ok){setText(out,r?.error??'星历查询失败。');return;}
+      exploration=r.state;
+      const s=exploration.roamingReading;
+      if(s.status==='tracked')setText(out,`流浪行星 · 观测网格 ${s.position.sector.join(' · ')} · 演化 ${s.years.toFixed(2)} 年`);
+      else setText(out,`流浪行星身份保留 · 星历待续算 · 上次确认网格 ${s.lastConfirmed.sector.join(' · ')}`);
+    }catch{setText(out,'星历查询失败，请重试。');}
+    finally{explorationBusy=false;renderScience();}
+  });
   document.getElementById('exp-compact-upload').addEventListener('click',async()=>{
     const r=exploration?.compactResearch;
     if(!r||r.uploaded||patrolBlocked())return;
@@ -4165,7 +4589,20 @@ function startSciencePanel() {
   document.getElementById('black-hole-optical-close').addEventListener('click',()=>{
     document.getElementById('black-hole-optical-dialog').close();
   });
+  document.getElementById('exp-free-jobs').addEventListener('click',()=>{
+    if(exploration?.freeRoam)freeMissionBoard.open();
+  });
   document.getElementById('exp-course').addEventListener('click', () => {
+    if(exploration?.freeRoam){
+      if(patrolBlocked())return;
+      const local=activeSurveySystem();
+      if(local)driveChartTo(local.returnGate.id);
+      else {
+        if(smPanel.classList.contains('hidden'))document.getElementById('starmap-btn').click();
+        setChartMode('galaxy');
+      }
+      return;
+    }
     if (paused || explorationBusy || docking.busy || env.warpActive || warpPending) return;
     const {target,command,finished} = scienceObjective();
     if (finished || !target) return;
@@ -4182,6 +4619,17 @@ function startSciencePanel() {
   });
   document.getElementById('exp-action').addEventListener('click', async () => {
     if (paused || explorationBusy || env.warpActive || warpPending) return;
+    if(exploration?.freeRoam){
+      if(activeSurveySystem()?.id!==exploration.neighbor?.id||patrolBlocked())return;
+      explorationBusy=true;renderScience();
+      try{
+        const name=exploration.fieldwork?'upload-neighbor':'scan-neighbor';
+        const r=await window.shipAPI.explorationCommand(name,env.p.slice());
+        if(r?.ok)exploration=r.state;
+        else feedback.textContent=r?.error??'未保存测绘数据。';
+      }finally{explorationBusy=false;renderScience();}
+      return;
+    }
     const step = scienceObjective();
     if (step.finished || step.automatic || actionUnavailable()) return;
     explorationBusy = true;
@@ -4287,9 +4735,10 @@ function frame(now) {
   last = now;
   acc += raw;
 
-  const pitchDir = (keys.pitchDown ? +1 : 0) + (keys.pitchUp ? -1 : 0);
-  const rollDir = (keys.rollLeft ? +1 : 0) + (keys.rollRight ? -1 : 0);
-  const yawDir = (keys.yawLeft ? +1 : 0) + (keys.yawRight ? -1 : 0);
+  const guidanceOwnsSteering=env.warpActive&&nav.course?.key===nav.target&&!!nav.course?.result;
+  const pitchDir = guidanceOwnsSteering?0:(keys.pitchDown ? +1 : 0) + (keys.pitchUp ? -1 : 0);
+  const rollDir = guidanceOwnsSteering?0:(keys.rollLeft ? +1 : 0) + (keys.rollRight ? -1 : 0);
+  const yawDir = guidanceOwnsSteering?0:(keys.yawLeft ? +1 : 0) + (keys.yawRight ? -1 : 0);
 
   // 导航/自动驾驶在物理步进之前设定本帧的曲速限速与转向（避免首帧全速冲过头）
   updateNav(raw);
@@ -4320,15 +4769,32 @@ function frame(now) {
   }
   // Keep the displayed selection at the constrained rate. Do not silently
   // restore an extreme multiplier when the shuttle clears the hangar.
-  const simScale = env.orbitingBodies ? 1 : docking.limitTimeScale(timeAccel);
+  const simScale = (env.orbitingBodies||guidanceOwnsSteering) ? 1 : docking.limitTimeScale(timeAccel);
   if (simScale !== timeAccel) setTimeScale(simScale);
   const simStart = env.time;
-  let steps = 0;
-  while (acc >= DT && steps < 8) {
-    env.advance(DT, simScale,
-      docking.guide ? { rcs: [0, 0, 0] } : { pitchDir, rollDir, yawDir, rcs: env.rcsInput });
-    acc -= DT;
-    steps++;
+  let steps=0, remainingPhysicsSteps=192, budgetLimited=false;
+  const physicsDeadline=simScale>1?performance.now()+7:0;
+  while(acc>=DT&&steps<8){
+    const budget=physicsDeadline?{maxSubsteps:remainingPhysicsSteps,deadline_ms:physicsDeadline}:undefined;
+    const result=env.advance(DT,simScale,
+      docking.guide?{rcs:[0,0,0]}:{pitchDir,rollDir,yawDir,rcs:env.rcsInput},undefined,budget);
+    acc-=DT;steps++;
+    if(env.warpSafety){acc=0;break;}
+    if(budget){
+      remainingPhysicsSteps-=result.steps;
+      if(result.truncated||remainingPhysicsSteps<=0||performance.now()>=physicsDeadline){
+        budgetLimited=result.truncated||acc>=DT;
+        acc%=DT;break; // Drop old high-speed wall ticks; never replay them after a reset.
+      }
+    }
+  }
+  if(steps>0)setText(el.time,fmtTimeScale(timeAccel)+(budgetLimited?' · 限速':''));
+  if(env.warpSafety){
+    const {body,buffer_m}=env.warpSafety;
+    env.warpSafety=null; nav.target=null;nav.state='idle';nav.minDist=Infinity;
+    setRcsGear(0,true);setImpulseLevel(0);setTimeScale(1);
+    updateStarStatus();
+    flashBanner(`航线前方有 ${body?.profile?.name??body?.key??"行星级天体"} · 已在安全边界退出曲速（${Math.round(buffer_m/1000)} 公里）`);
   }
   const simElapsed = env.time - simStart;
   if (simElapsed > 0) {
@@ -4361,11 +4827,22 @@ function frame(now) {
   npcCombat?.update(raw, camWorld);
   // AI 舰（相机相对渲染）
   updateAiShips(camWorld);
+  updateRendezvousVisual();
   perfAccum(pAcc, 'aiCam');
   // 武器/锁定/护盾（依赖本帧更新后的舰体与 AI 位置）
   combat?.update(raw);
   if (neighborVisuals && otherRegion()) {
-    for (const {mesh,position} of neighborVisuals) mesh.position.set(...position).sub(camWorld);
+    const nearby=env.nearestBody().body;
+    const stableFlight=!env.warpActive&&!warpPending&&!docking.busy&&!env.impulseActive&&!env.autoVel
+      &&autopilot.mode!=='orbit-transfer'&&timeAccel===1;
+    for (const {mesh,position,radius_m,appearance} of neighborVisuals) {
+      mesh.position.set(...position).sub(camWorld);
+      if(!appearance)continue;
+      const current=nearby?.key===mesh.name;
+      appearance.update({now,radius_m,stableFlight:stableFlight&&current,
+        distance_m:current?Math.hypot(...env.p.map((v,i)=>v-position[i])):Infinity,
+        speed_mps:current?Math.hypot(...env.v.map((v,i)=>v-(nearby.orbitVelocity_m_s?.[i]??0))):Infinity});
+    }
     updateTerrainInspection(now,camWorld);
     const local=exploration?.galaxyLocal;
     if(local){
@@ -4374,7 +4851,7 @@ function frame(now) {
       if(display)orbitalWeatherLayer??=createOrbitalWeatherLayer(scene);
       orbitalWeatherLayer?.update({planet:display,position:env.p,velocity:env.v.map((v,i)=>v-(body?.orbitVelocity_m_s?.[i] ?? 0)),
         flight:!env.warpActive && !warpPending && !docking.busy && !env.impulseActive && !env.autoVel && autopilot.mode!=='orbit-transfer' && timeAccel===1,
-        now,camera:camWorld});
+        now,camera:camWorld,seasonTime_s:local.weatherEpoch_s===null?undefined:Math.max(0,Date.now()/1000-local.weatherEpoch_s)});
     }
   } else {
     for (const p of planets.values()) p.update(camWorld, [camForward.x, camForward.y, camForward.z]);
@@ -4405,18 +4882,18 @@ function frame(now) {
   const opticalRegion=activeSurveySystem();
   const profile=opticalRegion?.optics;
   updateBlackHoleLights(profile,opticalRegion?.planet?.orbitPos_m);
-  if(profile && !scopeOpen && !env.warpActive && !warpPending && !blackHoleExterior) {
+  if(profile && !scopeOpen && !blackHoleExterior) {
     blackHoleExterior=createBlackHoleExterior(scene);
   }
-  const usedOpticalSky=blackHoleExterior?.update({
+  const ownsOpticalBackground=blackHoleExterior?.update({
     profile,position:opticalRegion?.planet?.orbitPos_m,
     elapsed_s:blackHoleClock?.(env.time),camera,camWorld,now,cinema:filmMode,
     width:renderer.domElement.clientWidth,height:renderer.domElement.clientHeight,
-    eligible:!!profile && !scopeOpen && !env.warpActive && !warpPending,
+    eligible:!!profile && !scopeOpen,trace:!env.warpActive && !warpPending,
   });
   if(profile) {
     const prop=neighborVisuals?.find(v=>v.mesh.name===opticalRegion.planet.id);
-    if(prop)prop.mesh.visible=!usedOpticalSky;
+    if(prop)prop.mesh.visible=!ownsOpticalBackground;
   }
   if(!scopeOpen){
     renderer.render(scene, camera);
@@ -4577,11 +5054,17 @@ async function boot() {
   placeCamera();
   renderer.setAnimationLoop(frame);
 
-  const { group, axisLine: ax, colliderGroup: cg, metrics } = await loadShip(
-    resolveShipModelUrl(selected),
-    (p) => { el.banner.textContent = `LOADING ${selected.shortName}… ${(p * 100).toFixed(0)}%`; },
-    selected,
-  );
+  const { group, axisLine: ax, colliderGroup: cg, metrics } = selected === MODEL_FREE_FLIGHT
+    ? {group:new Group(),axisLine:null,colliderGroup:new Group(),metrics:{
+      rawSize:[0,0,0],scaledSize:[4,4,12],longestAxisScaled:12,scaleFactor:1,noseAxis:'+Z',
+      colliders:1,collisionProxies:MODEL_FREE_COLLISION,collisionRadius:7,
+      halfLocal:[2,2,6],localHalfZ:6,hullWidth_m:4,corridorCertified:false,
+    }}
+    : await loadShip(
+      resolveShipModelUrl(selected),
+      (p) => { el.banner.textContent = `LOADING ${selected.shortName}… ${(p * 100).toFixed(0)}%`; },
+      selected,
+    );
   shipRoot.add(group);
   playerGroup = group;
   shipMetrics = metrics;
@@ -4654,7 +5137,7 @@ async function boot() {
 
   axisLine = ax;
   colliderGroup = cg;
-  axisLine.visible = CONFIG.ship.debugNoseAxis;
+  if (axisLine) axisLine.visible = CONFIG.ship.debugNoseAxis;
   shipMetrics = metrics;
   if (exploration?.checkpoint && !otherRegion()) positionExplorationArrival();
   if (exploration) startSciencePanel();

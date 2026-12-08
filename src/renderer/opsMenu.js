@@ -1,10 +1,3 @@
-// 数字键多级菜单：所有操作与设置只通过 1–9 与 0 完成，不使用鼠标、不创建输入框。
-// 规则（长期规范，见 docs/ui-design.md）：
-//   - 主菜单按大类分组，数字进入；任意子级按 0 返回上一级。
-//   - 数值项：按对应数字进入输入状态，直接敲数字；第一位后自动带小数点（decimal 模式）。
-//     退格删除，Enter 确认，Esc 取消。输入状态下 0 也是数字。Z 只做标准曲速开关，不参与菜单。
-//   - 档位类（脉冲 1–6、倒档、曲速 1–9）直接输入对应数字。
-//   - 按键音效由调用方在 keydown 统一播放（每按一次一次）。
 import { CONFIG, warpSpeed } from '../shared/config.js';
 
 const fmtKm = (m) => (m >= 1e6 ? `${(m / 1e6).toFixed(2)} Mm` : `${(m / 1e3).toFixed(0)} km`);
@@ -14,6 +7,13 @@ const fmtSpeed = (v) => {
   if (a >= 1e3) return `${(a / 1e3).toFixed(2)} km/s`;
   return `${a.toFixed(0)} m/s`;
 };
+
+export function parseWarpFactor(text){
+  const input=String(text).trim();
+  if(!/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(input))return null;
+  const value=Number(input.replace(',','.'));
+  return Number.isFinite(value)?value:null;
+}
 
 export class OpsMenu {
   /**
@@ -27,12 +27,26 @@ export class OpsMenu {
     this.actions = actions;
     this.state = state;
     this.stack = ['main'];
-    this.input = null;       // { item, raw }
+    this.input = null;
+    this.domKey = '';
+    this.noteNode = null;
+    this.nativeInput = null;
     this.el = {
       crumb: root.querySelector('#ops-crumb'),
       items: root.querySelector('#ops-items'),
       foot: root.querySelector('#ops-foot'),
+      quickWarp: root.querySelector('#quick-warp'),
     };
+    this.el.quickWarp?.addEventListener('click',()=>{
+      this.input=null;
+      this.stack=this.pageId==='warp'?['main']:['main','engine','warp'];
+      this.render();
+    });
+    this.render();
+  }
+
+  _openInput(item) {
+    this.input={item,raw:item.input.native?String(this.state().warpFactor):''};
     this.render();
   }
 
@@ -42,6 +56,7 @@ export class OpsMenu {
   /** 键盘入口：返回 true 表示本次按键已被菜单消费 */
   handleKey(k) {
     if (this.input) {
+      if(this.input.item.input.native)return false;
       if (k >= '0' && k <= '9' && k.length === 1) { this.input.raw += k; this.render(); return true; }
       if (k === 'backspace') { this.input.raw = this.input.raw.slice(0, -1); this.render(); return true; }
       if (k === 'enter') { this._commit(); return true; }
@@ -57,14 +72,59 @@ export class OpsMenu {
     const page = this._pages(this.state())[this.pageId];
     const item = page.items.find((it) => it.k === k);
     if (!item) return true;
+    this._activate(item);
+    return true;
+  }
+  _activate(item) {
     if (typeof item.to === 'function') {
       const to = item.to();
       if (to) this.stack.push(to);
     } else if (item.to) this.stack.push(item.to);
-    else if (item.input) this.input = { item, raw: '' };
+    else if (item.input) return this._openInput(item);
     else item.run?.();
     this.render();
-    return true;
+  }
+
+  _warpField(wrap){
+    if(this.nativeInput?.isConnected)return;
+    this.domKey='';
+    const form=document.createElement('form');
+    form.className='ops-form';
+    const label=document.createElement('label');
+    label.textContent='曲速因子';
+    const field=document.createElement('input');
+    field.type='text'; field.inputMode='decimal'; field.autocomplete='off';
+    field.spellcheck=false;field.maxLength=10;
+    field.value=this.input.raw;field.placeholder='5.5';field.setAttribute('aria-describedby','ops-warp-help');
+    label.append(field);
+    const save=document.createElement('button');
+    save.type='submit';save.textContent='保存';
+    const cancel=document.createElement('button');
+    cancel.type='button';cancel.textContent='取消';
+    const hint=document.createElement('output');hint.id='ops-warp-help';
+    const {minFactor,maxFactor}=CONFIG.warp;
+    const update=()=>{
+      this.input.raw=field.value;
+      const value=this._parse();
+      const valid=value!==null&&value>=minFactor&&value<=maxFactor;
+      save.disabled=!valid;
+      field.setAttribute('aria-invalid',String(!valid&&field.value.trim()!==''));
+      hint.textContent=valid?`约 ${fmtSpeed(warpSpeed(value))}`:`请输入 ${minFactor}–${maxFactor}，例如 5.5`;
+    };
+    const close=()=>{this.input=null;this.render();this.el.quickWarp?.focus();};
+    const submit=()=>{if(save.disabled)return;this._commit();this.el.quickWarp?.focus();};
+    form.addEventListener('submit',event=>{event.preventDefault();submit();});
+    cancel.addEventListener('click',close);
+    form.addEventListener('keydown',event=>{
+      if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();}
+      else if(event.key==='Enter'&&event.target===field&&!event.isComposing){event.preventDefault();event.stopPropagation();submit();}
+    });
+    form.addEventListener('input',update);
+    form.append(label,save,cancel,hint);
+    wrap.replaceChildren(form);
+    this.nativeInput=field;
+    update();
+    field.focus();field.select();
   }
 
   /** 每帧刷新（低频）：状态标记 / 读数 */
@@ -76,8 +136,21 @@ export class OpsMenu {
     this.el.crumb.textContent = this.stack.map((id) => pages[id].title).join(' › ');
 
     const wrap = this.el.items;
-    wrap.textContent = '';
+    const quick=this.el.quickWarp;
+    if(quick){
+      const title=`曲速 ${s.warpFactor}`;
+      if(quick.textContent!==title)quick.textContent=title;
+      quick.setAttribute('aria-pressed',String(this.pageId==='warp'));
+    }
+    if(this.input?.item.input.native){
+      this._warpField(wrap);
+      this.el.foot.textContent='输入小数 · Enter 保存';
+      return;
+    }
+    this.nativeInput=null;
     if (this.input) {
+      this.domKey='';
+      wrap.textContent = '';
       const it = this.input.item;
       const row = document.createElement('div');
       row.className = 'ops-item input';
@@ -103,8 +176,19 @@ export class OpsMenu {
       return;
     }
 
+    const key=JSON.stringify([this.pageId,page.items.map(it=>[it.k,it.label,!!it.on,!!it.disabled])]);
+    if(key===this.domKey){
+      if(this.noteNode&&this.noteNode.textContent!==page.note)this.noteNode.textContent=page.note??'';
+      return;
+    }
+    this.domKey=key;
+    wrap.textContent = '';
     for (const it of page.items) {
-      const row = document.createElement('div');
+      const row = document.createElement('button');
+      row.type='button';
+      row.disabled=!!it.disabled;
+      row.dataset.opsKey=it.k;
+      row.addEventListener('click',()=>this.handleKey(it.k));
       row.className = 'ops-item' + (it.on ? ' on' : '');
       const k = document.createElement('b');
       k.textContent = it.k;
@@ -113,10 +197,12 @@ export class OpsMenu {
       row.append(k, t);
       wrap.appendChild(row);
     }
+    this.noteNode=null;
     if (page.note) {
       const note = document.createElement('div');
       note.className = 'ops-note';
       note.textContent = page.note;
+      this.noteNode=note;
       wrap.appendChild(note);
     }
     this.el.foot.textContent = this.stack.length > 1 ? '0 = 返回上一级' : '数字进入 · 0 = 返回';
@@ -126,6 +212,7 @@ export class OpsMenu {
   _parse() {
     const raw = this.input?.raw;
     if (!raw) return null;
+    if(this.input.item.input.native)return parseWarpFactor(raw);
     if (this.input.item.input.mode === 'int') return Number(raw);
     // 第一位是整数位，其余全部是小数位（9 9 7 5 → 9.975）
     return Number(raw[0]) + (raw.length > 1 ? Number('0.' + raw.slice(1)) : 0);
@@ -161,7 +248,7 @@ export class OpsMenu {
     });
     return {
       main: {
-        title: '主菜单',
+        title: '舰桥操作',
         items: [
           { k: '1', label: '引擎', to: 'engine' },
           { k: '2', label: '武器', to: 'weapons' },
@@ -200,7 +287,7 @@ export class OpsMenu {
         items: [
           {
             k: '1', label: '曲速因子',
-            input: { mode: 'decimal', confirm: '保存', commit: (v) => this.actions.warpFactor(v) },
+            input: { mode: 'decimal', native:true, confirm: '保存', commit: (v) => this.actions.warpFactor(v) },
           },
           { k: '2', label: `${(s.warpActive || s.warpPending) ? '退出曲速' : '启动曲速'}（${shortcut('warp', 'Z')}）`, on: s.warpActive || s.warpPending, run: () => this.actions.warpToggle() },
         ],

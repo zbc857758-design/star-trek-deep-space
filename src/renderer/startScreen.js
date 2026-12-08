@@ -4,6 +4,7 @@ import { placementOf, defaultOrbitKm, nearestBodyKeyHelio } from '../shared/scen
 import { SOLAR_BY_KEY } from '../shared/solar/solarBodies.js';
 import { mountReleaseUpdatePanel } from './settings/releaseUpdatePanel.js';
 
+import { MODEL_FREE_FLIGHT } from '../shared/ship/modelFreeFlight.js';
 import { factionBadge } from './settings/factionBadge.js';
 const planetName = (key) => SOLAR_BY_KEY[key]?.name?.split(' ')[0] ?? String(key ?? '地球');
 
@@ -57,7 +58,7 @@ export async function loadShipCatalog() {
   try {
     if (window.shipAPI?.listShips) {
       const r = await window.shipAPI.listShips();
-      if (r?.ok && Array.isArray(r.ships) && r.ships.length) {
+      if (r?.ok && Array.isArray(r.ships)) {
         return r.ships.map(normalizeShipDef);
       }
     }
@@ -112,6 +113,7 @@ export function presentStartScreen(defs, { auto = null, onExploration = null } =
     const hint = document.getElementById('ss-hint');
     const startBtn = document.getElementById('ss-start');
     const explorationBtn = document.getElementById('ss-exploration');
+    const freeExplorer=document.getElementById('ss-free-exploration');
     const editBtn = document.getElementById('ss-edit');
     const deleteBtn = document.getElementById('ss-delete');
     const newShipBtn = document.getElementById('ss-new-ship');
@@ -130,6 +132,11 @@ export function presentStartScreen(defs, { auto = null, onExploration = null } =
     const worldCancelBtn = document.getElementById('ss-world-cancel');
     const worldApi = !!(window.shipAPI?.worldsList && window.shipAPI?.worldsCreate
       && window.shipAPI?.worldsActivate && window.shipAPI?.worldsRename);
+    const titleScreen = document.getElementById('title-screen');
+    const selectionScreen = document.getElementById('ship-selection');
+    const titleSolo = document.getElementById('title-solo');
+    const titleLan = document.getElementById('title-lan');
+    const titleBack = document.getElementById('ss-title-back');
     const roomPanel = document.getElementById('ss-lan');
     const roomAddress = document.getElementById('ss-lan-url');
     const roomCode = document.getElementById('ss-lan-code');
@@ -148,11 +155,12 @@ export function presentStartScreen(defs, { auto = null, onExploration = null } =
 
     let available = defs.filter(isDeployedDef);
     // 显式 ?ship=id 仍允许（巡检/调试）；正常进入只从“已部署”的单位里选
+    if (auto===true && !available.length) { resolve(MODEL_FREE_FLIGHT); return; }
     const autoId = auto === true
       ? (available.find((d) => d.playable)?.id ?? available[0]?.id)
       : auto;
     if (autoId) {
-      const hit = defs.find((d) => d.id === autoId) ?? available[0] ?? null;
+      const hit = defs.find((d) => d.id === autoId) ?? available[0] ?? MODEL_FREE_FLIGHT;
       root.style.display = 'none';
       resolve(hit);
       return;
@@ -163,9 +171,9 @@ export function presentStartScreen(defs, { auto = null, onExploration = null } =
     let byId = new Map(defs.map((d) => [d.id, d]));
 
     const syncButtons = () => {
-      startBtn.disabled = roomBusy || !selected?.playable;
-      if (explorationBtn) explorationBtn.disabled = roomBusy || roomActive
-        || !available.some(d => d.id === 'enterprise-d' && d.playable);
+      startBtn.disabled = roomBusy || (roomActive && !selected?.playable);
+      if (explorationBtn) explorationBtn.disabled = roomBusy || roomActive;
+      if(freeExplorer)freeExplorer.disabled=roomBusy||roomActive;
       if (worldApi && worldSelect) worldSelect.disabled = roomBusy || roomActive || !worlds.length;
       if (worldNewBtn) worldNewBtn.disabled = roomBusy || roomActive;
       if (worldRenameBtn) worldRenameBtn.disabled = roomBusy || roomActive;
@@ -182,20 +190,16 @@ export function presentStartScreen(defs, { auto = null, onExploration = null } =
       available = defs.filter(isDeployedDef);
       if (!defs.length) {
         selected = null;
-        list.innerHTML = `<div class="ss-empty">还没有飞船<br/>请把 ships 文件夹放到：<br/><b>${shipsDir || '（打开飞船文件夹查看位置）'}</b><br/>点下方「打开飞船文件夹」可直接打开</div>`;
-        hint.textContent = '未找到飞船';
-        startBtn.disabled = true;
-        editBtn.disabled = true;
-        deleteBtn.disabled = true;
+        list.innerHTML = '<div class="ss-empty">本版不附舰模，可直接进入自由探索。若要显示舰体，请用「制作新飞船」导入自己的模型。</div>';
+        hint.textContent = '当前以无舰模视角飞行';
+        syncButtons();
         return;
       }
       if (!available.length) {
         selected = null;
         list.innerHTML = `<div class="ss-empty">场景里还没有部署可驾驶单位<br/>请先打开「场景编辑器」，把飞船/空间站放到星球轨道、定点或停靠位置。</div>`;
-        hint.textContent = '没有已部署单位 · 请使用场景编辑器';
-        startBtn.disabled = true;
-        editBtn.disabled = true;
-        deleteBtn.disabled = true;
+        hint.textContent = '可无舰模飞行；如需驾驶导入的舰船，请在场景编辑器部署。';
+        syncButtons();
         return;
       }
       if (!available.some((d) => d.id === selected?.id)) {
@@ -221,7 +225,7 @@ export function presentStartScreen(defs, { auto = null, onExploration = null } =
     };
 
     const enter = async () => {
-      if (!selected?.playable || roomBusy) return;
+      if (roomBusy || (roomActive && !selected?.playable)) return;
       if (roomActive) {
         roomBusy = true;
         syncButtons();
@@ -238,7 +242,7 @@ export function presentStartScreen(defs, { auto = null, onExploration = null } =
       root.style.display = 'none';
       window.removeEventListener('focus', onFocus);
       window.shipAPI?.focusWindow?.();
-      resolve(selected);
+      resolve(selected?.playable ? selected : MODEL_FREE_FLIGHT);
     };
     const onFocus = () => { /* 编辑器保存后返回：刷新列表与各世界单位数 */ refresh(); refreshWorlds(); };
 
@@ -400,26 +404,60 @@ export function presentStartScreen(defs, { auto = null, onExploration = null } =
     }
 
     if (explorationBtn && onExploration && window.shipAPI?.explorationOpen) {
-      explorationBtn.hidden = false;
-      explorationBtn.addEventListener('click', async () => {
-        if (roomBusy || roomActive) return;
-        const d = available.find(ship=>ship.id === 'enterprise-d' && ship.playable);
-        if (!d) return;
+      const open=(button,mode)=>{if(!button)return;button.hidden=false;
+        button.addEventListener('click',async()=>{
+          if(roomBusy||roomActive)return;
+          const preferred=mode==='free-roam'? selected : available.find(d=>d.id==='enterprise-d'&&d.playable) ?? selected;
+          const ship=preferred?.playable ? preferred : MODEL_FREE_FLIGHT;
+          roomBusy=true;syncButtons();
+          try {
+            const opened=await window.shipAPI.explorationOpen(mode);
+            if(!opened?.ok){hint.textContent=opened?.error??'无法打开探索档';return;}
+            onExploration(opened.state);root.style.display='none';
+            window.removeEventListener('focus',onFocus);window.shipAPI?.focusWindow?.();resolve(ship);
+          }catch{hint.textContent='无法打开探索档';}
+          finally{roomBusy=false;syncButtons();}
+        });
+      };
+      open(explorationBtn,undefined);
+      open(freeExplorer,'free-roam');
+    }
+
+    const showSelection = (online = false) => {
+      titleScreen.hidden = true;
+      selectionScreen.hidden = false;
+      if (roomPanel && window.shipAPI?.lanConfigure) {
+        roomPanel.hidden = !online && !roomActive;
+        roomPanel.open = online || roomActive;
+      }
+      if (online) roomAddress?.focus();
+      else (list.querySelector('.ss-card.on') ?? titleBack).focus();
+    };
+    titleSolo?.addEventListener('click', () => showSelection());
+    if (titleLan && window.shipAPI?.lanConfigure) {
+      titleLan.hidden = false;
+      titleLan.addEventListener('click', () => showSelection(true));
+    }
+    titleBack?.addEventListener('click', async () => {
+      if (roomBusy) return;
+      if (roomActive) {
         roomBusy = true;
         syncButtons();
         try {
-          const opened = await window.shipAPI.explorationOpen();
-          if (!opened?.ok) { hint.textContent = opened?.error ?? '无法打开探索档'; return; }
-          onExploration(opened.state);
-          root.style.display = 'none';
-          window.removeEventListener('focus', onFocus);
-          window.shipAPI?.focusWindow?.();
-          resolve(d);
-        } catch { hint.textContent = '无法打开探索档'; }
+          const result = await window.shipAPI.lanConfigure({mode:'solo'});
+          if (!result?.ok) { roomStatus.textContent = '未能断开联机，请重试。'; return; }
+          roomActive = false;
+          roomAddress.value = roomCode.value = '';
+          roomStatus.textContent = '当前为单人模式';
+          roomButtons.host.disabled = roomButtons.join.disabled = false;
+          roomButtons.solo.disabled = true;
+        } catch { roomStatus.textContent = '未能断开联机，请重试。'; return; }
         finally { roomBusy = false; syncButtons(); }
-      });
-    }
-
+      }
+      selectionScreen.hidden = true;
+      titleScreen.hidden = false;
+      titleSolo.focus();
+    });
     startBtn.addEventListener('click', enter);
     refreshBtn.addEventListener('click', refresh);
     openShipsBtn?.addEventListener('click', async () => {
@@ -454,6 +492,7 @@ export function presentStartScreen(defs, { auto = null, onExploration = null } =
     }
     render();
     root.style.display = '';
+    titleSolo?.focus();
     void mountReleaseUpdatePanel().catch(() => {});
   });
 }

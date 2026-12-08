@@ -60,3 +60,41 @@ test('orbital brief gives local time and estimates from the same data rather tha
   assert.equal(a.K,weatherCell(p.orbitalWeather,0,0,0).K);
   assert.equal(Object.hasOwn(a,'seed'),false);
 });
+
+test('season follows orbital phase and reverses across hemispheres, not a whole-globe label',()=>{
+  const model={...p.orbitalWeather,tilt_rad:.42,seasonPhase_rad:0,orbitPeriod_s:p.orbitalWeather.day_s*120,
+    eccentricity:.02};
+  const middayQuarter=model.orbitPeriod_s/4;
+  const warm=weatherCell(model,.60,0,middayQuarter);
+  const cold=weatherCell(model,.60,0,middayQuarter*3);
+  assert.equal(warm.season,'summer');assert.equal(cold.season,'winter');
+  assert.ok(warm.K>cold.K+10);
+  assert.equal(weatherCell(model,-.60,0,middayQuarter).season,'winter');
+  assert.equal(weatherCell({...model,tilt_rad:0},.6,0,middayQuarter).season,'muted');
+});
+
+test('humid air can rain or snow with correct phase; a thin atmosphere produces no modeled precipitation',()=>{
+  const wet={...p.orbitalWeather,moisture:.92,pressure_kPa:100,tilt_rad:0,eccentricity:0};
+  const run=(K,pressure_kPa=100)=>weatherFrame({...wet,base_K:K,pressure_kPa},3).climate;
+  const warm=run(304),cold=run(248),thin=run(304,1);
+  assert.ok(warm.rainFraction>0);assert.ok(cold.snowFraction>0);assert.equal(cold.rainFraction,0);
+  assert.equal(thin.rainFraction,0);assert.equal(thin.snowFraction,0);assert.equal(thin.stormFraction,0);
+  assert.ok(warm.stormFraction+cold.stormFraction>0);
+  for(const c of [warm,cold])assert.ok(c.stormFraction<=c.rainFraction+c.snowFraction);
+});
+
+test('advisories need consecutive weather frames, suppress repeat events and leave orbit quietly',async()=>{
+  const {createWeatherAdvisories}=await import('../src/shared/galaxy/orbitalWeather.js');
+  const check=createWeatherAdvisories();
+  const report=(step,hazard,now)=>check({planetId:p.id,step,hazard,now});
+  assert.equal(report(1,'rainstorm',0),null);
+  assert.equal(report(1,'rainstorm',100),null);
+  assert.equal(report(2,'rainstorm',700),'rainstorm');
+  assert.equal(report(3,'rainstorm',31_000),null);
+  assert.equal(report(4,null,31_600),null);
+  assert.equal(report(5,null,32_300),null);
+  assert.equal(report(6,null,33_000),null);
+  assert.equal(report(7,'snowstorm',40_000),null);
+  assert.equal(report(8,'snowstorm',41_000),'snowstorm');
+  assert.equal(check({}),null);
+});

@@ -60,6 +60,8 @@ export class PlanetFlight {
     this.inKepler = false;
     // 曲速状态：开启后速度严格沿船头，无惯性、不受重力/阻力
     this.warpActive = false;
+    this.manualWarpSafety = false;
+    this.warpSafety = null;
     this.warpFactor = config.warp?.defaultFactor ?? 1;
     this.warpSpeedNow = 0;
     // 导航接近减速用：曲速实际速度不得高于此上限（Infinity = 不限制）
@@ -187,6 +189,7 @@ export class PlanetFlight {
   step(dt, input = {}) {
     const upArr = this.up;
     const upVec = new Vector3(...upArr);
+    this.warpSafety = null;
     const hStart = this.altitude;
     const start = this.p;
     const moving = this.orbitingBodies?.map(body=>({body,next:body.motion(this.time+dt)})) ?? null;
@@ -233,20 +236,27 @@ export class PlanetFlight {
       this.warpSpeedNow = ws;
       const end = add(start, scale(fwd, ws * dt));
       const clearance=up=>this.groundExtent(up);
-      const fixed=sweepSurface(start,end,moving ? this.bodies.filter(b=>!b.motion) : this.bodies,this.colliderRadius,clearance);
+      const fixedBodies=moving ? this.bodies.filter(b=>!b.motion) : this.bodies;
+      const fixed=sweepSurface(start,end,fixedBodies,this.colliderRadius,clearance);
       const mobile=moving && sweepOrbitingSurface(start,end,moving,this.colliderRadius,clearance);
-      const hit=mobile && (!fixed || mobile.t<fixed.t) ? mobile : fixed;
+      const contact=mobile && (!fixed || mobile.t<fixed.t) ? mobile : fixed;
+      const safety=this.manualWarpSafety ? this._manualWarpEncounter(start,end,fixedBodies,moving) : null;
+      const guarded=safety && (!contact || safety.t<=contact.t);
+      const hit=guarded ? safety : contact;
       this.p = hit?.position ?? end;
       if (hit) {
         this.v = moving?.find(m=>m.body===hit.body)?.next.velocity.slice() ?? [0, 0, 0];
         this.warpActive = false;
         this.warpSpeedNow = 0;
-        this.landed = true;
+        if (guarded) {
+          this.warpSafety = {body:hit.body,buffer_m:hit.buffer_m};
+          this.landed = false;
+        } else this.landed = true;
       }
       this.thrustAccel = 0;
       this.dragAccel = 0;
       this.vNose = this.warpActive ? ws : 0;
-      this.mode = this.warpActive ? 'warp' : 'surface';
+      this.mode = this.warpActive ? 'warp' : guarded ? 'coast' : 'surface';
       this.inKepler = false;
     } else if (this.orbitHold) {
       // 圆轨道运动学保持：位置/速度严格沿轨道面匀速盘旋；
@@ -523,6 +533,39 @@ export class PlanetFlight {
     };
   }
 
+  /** Find the earliest entry into terrain + the configured manual-warp buffer.
+   * A ship already inside the buffer may move outward, but an inward command
+   * stops at the current ship position rather than teleporting to the boundary.
+   */
+  _manualWarpEncounter(start, end, fixed, moving) {
+    const buffer_m=this.cfg.warp?.manualSafetyBuffer_m ?? 500_000;
+    const radiusMin=this.cfg.warp?.manualSafetyMinRadius_m ?? 200_000;
+    if (!(buffer_m>0)) return null;
+    const maxExtent=buffer_m+this.colliderRadius;
+    const extent=up=>buffer_m+this.groundExtent(up);
+    let first=null;
+    const test=(body,next)=>{
+      if(body.markerOnly||!(body.R>=radiusMin))return;
+      const rel=sub(start,body.center), r=mag(rel);
+      const relativeEnd=next ? sub(end,sub(next.position,body.center)) : end;
+      let hit=null;
+      if(r<=body.R+maxTerrainHeight(body.profile)+maxExtent+1e-4) {
+        const direction=r>0 ? scale(rel,1/r) : n3(sub(start,relativeEnd));
+        if(r<=this.surfaceRadiusOf(body,direction)+extent(direction)+1e-4) {
+          if(r===0||dot(rel,sub(relativeEnd,start))<0)hit={body,t:0,position:start};
+          if(hit&&(!first||first.t>0))first={...hit,buffer_m};
+          return;
+        }
+      }
+      hit=next ? sweepOrbitingSurface(start,end,[{body,next}],maxExtent,extent)
+        : sweepSurface(start,end,[body],maxExtent,extent);
+      if(hit&&(!first||hit.t<first.t))first={...hit,buffer_m};
+    };
+    for(const body of fixed)test(body);
+    for(const entry of moving??[])test(entry.body,entry.next);
+    return first;
+  }
+
   /** 曲速开/关。关闭时把速度还原为当前档位速度（沿船头），不保留曲速惯性。 */
   setWarp(active) {
     if (this.warpActive === active) return;
@@ -614,12 +657,16 @@ export class PlanetFlight {
     this.orbitHold = null;
   }
 
-  /** 时间加速：把 dt*timeScale 拆成固定子步，逐子步回调（用于 A7 记录） */
-  advance(dt, timeScale, input, onSubstep) {
+  /**
+   * 时间加速：把 dt*timeScale 拆成子步，逐子步回调（用于 A7 记录）。
+   * 可选预算只截断本次请求，不改变子步精度，也不积攒未计算的时间。
+   * deadline_ms 与 performance.now() 使用相同的单调钟；可跨同帧多次 advance 共用。
+   */
+  advance(dt, timeScale, input, onSubstep, budget) {
     const sim = dt * timeScale;
-    // 子步上限 600 个：低倍率保持 1/60 s 精度；高倍率放大子步，
-    // 否则 10 万倍会被固定子步数量截断成几百倍（时间倍率就"失效"了）。
-    // 子步最大 2.5 s，避免一步直接跨过地表。
+    const started = this.time;
+    // 低倍率保持 1/60 s 精度；高倍率通常以约 600 个子步为目标。
+    // 原有 2.5 s 上限和高速位移约束可以要求更多子步；预算不放大它们。
     let sub = Math.min(2.5, Math.max(1 / 60, sim / 600));
     // 高速脉冲 / 自动驾驶：每步位移限制在 40 km 内，避免一步穿过星球
     if (this.impulseActive || this.impulseBraking || this.autoVel) {
@@ -627,15 +674,26 @@ export class PlanetFlight {
       sub = Math.min(sub, Math.max(1 / 240, 4e4 / vmax));
     }
     let remaining = sim;
-    const maxSteps = Math.ceil(sim / sub) + 1;
+    const plannedSteps = Math.ceil(sim / sub) + 1;
+    const allowedSteps = Number.isFinite(budget?.maxSubsteps) ? Math.max(0, Math.floor(budget.maxSubsteps)) : Infinity;
+    const maxSteps = Math.min(plannedSteps, allowedSteps);
+    const deadline = Number.isFinite(budget?.deadline_ms) ? budget.deadline_ms : Infinity;
     let n = 0;
+    let deadlineReached = false;
     while (remaining > 1e-9 && n < maxSteps) {
+      if (deadline !== Infinity && performance.now() >= deadline) {
+        deadlineReached = true;
+        break;
+      }
       const stepDt = Math.min(sub, remaining);
       const obs = this.step(stepDt, input);
       remaining -= stepDt;
       n++;
       if (onSubstep) onSubstep(obs, this.time);
+      if (this.warpSafety) break;
     }
+    return { steps: n, simulated_s: this.time - started,
+      truncated: remaining > 1e-9 && !this.warpSafety && (deadlineReached || n >= allowedSteps) };
   }
 
   /** 当前 LOD（与渲染层同一函数）：返回 {maxLevel, count} */

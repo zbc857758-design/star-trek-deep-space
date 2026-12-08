@@ -1,15 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { roamingDeparture, roamingRegion } from '../shared/galaxy/roamingFlight.js';
+import { createRoamingWorld, roamingRecord, validRoamingRecord } from './roamingWorld.js';
 import { replaceJson } from './worldStorage.js';
 import { EARTH_DOCK_ID, SHIELD_UPGRADE, nearEarthDockOrbit } from '../shared/exploration/engineering.js';
+import { canOfferRendezvous,newRendezvous,validRendezvous,rendezvousTarget,canCompleteRendezvous } from '../shared/galaxy/rendezvous.js';
+import { DIPLOMACY_DELAY_ms,replyForCivilization,validDiplomacy,publicDiplomacy } from '../shared/galaxy/civilizationDiplomacy.js';
+import { canResearchCivilization,inReceiverRange,relativePosition,researchBaseline } from '../shared/galaxy/civilizationSurvey.js';
 import { canSurveyPlanet,createPlanetSurvey,validPlanetSurvey } from '../shared/galaxy/planetSurvey.js';
 import { compactReading, COMPACT_RESEARCH_REWARD } from '../shared/galaxy/compactResearch.js';
 import { GALAXY_SCHEMA, galaxySystem } from '../shared/galaxy/generation.js';
 import { createLiveGalaxyOrbit, validLiveGalaxyOrbit, compileGalaxySceneOrbit } from '../shared/galaxy/liveOrbit.js';
 import { sevenLaneSummary, sevenLaneWaypoints, sevenLaneScene, compileSevenTrack, SEVEN_TRACK_VERSION } from '../shared/galaxy/sevenLane.js';
 import { orbitPreviewLane, orbitPreviewScene, PREVIEW_VERSION, PREVIEW_CONFIG } from '../shared/galaxy/orbitPreviewLane.js';
-import { firstGalaxyLane, firstGalaxySummary } from '../shared/galaxy/firstLane.js';
+import { firstGalaxyLane, firstGalaxySummary, firstGalaxyPlanetProfile } from '../shared/galaxy/firstLane.js';
 import { buoyOrbit } from '../shared/exploration/buoy.js';
 import { DIPLOMACY, diplomacyContacts, validAllocation } from '../shared/exploration/diplomacy.js';
 import { ESCORT, followEscort } from '../shared/exploration/escort.js';
@@ -24,7 +29,7 @@ const REWARD = 12;
 const VERSION = 2;
 const NEIGHBOR_REWARD = 24;
 const finiteVector=v=>Array.isArray(v)&&v.length===3&&Array.from(v).every(Number.isFinite);
-let sevenReference, lagrangeReference;
+let sevenReference, lagrangeReference, chaosReference;
 function sevenPreviewTrack() {
   if (sevenReference) return sevenReference;
   const data=JSON.parse(fs.readFileSync(new URL('./sevenTrack-v1.json',import.meta.url),'utf8'));
@@ -42,10 +47,19 @@ function lagrangePreviewTrack() {
   return lagrangeReference;
 }
 
+function chaosPreviewTrack() {
+  if(!chaosReference) {
+    const data=JSON.parse(fs.readFileSync(new URL('./chaosTrack-v1.json',import.meta.url),'utf8'));
+    const checked=compileSevenTrack(data,3);
+    chaosReference={data,duration_s:checked.duration_s};
+  }
+  return chaosReference;
+}
+const regionalTrackFor=kind=>kind==='chaos' ? chaosPreviewTrack() : kind==='lagrange' ? lagrangePreviewTrack() : null;
 const previewLocal = (state) => {
   for (const [kind, visit] of Object.entries(state.orbitPreviews ?? {})) {
     if (state.transit?.region===visit.id) {
-      return orbitPreviewScene(state.universe,kind,visit,kind==='lagrange' ? lagrangePreviewTrack().data : undefined);
+      return orbitPreviewScene(state.universe,kind,visit,regionalTrackFor(kind)?.data);
     }
   }
   return null;
@@ -64,6 +78,38 @@ function validateTraining(state) {
   }
   return state;
 }
+const lanesOpen=state=>state.freeRoam===true||!!state.fieldwork?.receipt;
+const firstLaneOpen=state=>state.freeRoam===true||!!state.trail;
+function freeDestinations(universe){
+  return [neighborSystem(universe),frontierSystem(universe),firstGalaxySummary(universe),sevenLaneSummary(universe),
+    ...Object.keys(PREVIEW_CONFIG).map(kind=>orbitPreviewLane(universe,kind)).filter(Boolean)];
+}
+function missionSites(state,region){
+  if(state.galaxyVisit?.id===region&&state.freeVisits.includes(region)){
+    return firstGalaxyLane(state.universe).planets.map(p=>({id:p.id,kind:'planet-survey',name:p.name}));
+  }
+  return encounterSites(state.universe,region);
+}
+function missionRows(state){
+  if(!state.freeRoam)return [];
+  const region=state.transit?.region??'sol', available=missionSites(state,region);
+  const knownRegions=['sol',...state.freeVisits];
+  const visited=new Map(knownRegions.flatMap(id=>missionSites(state,id)).map(site=>[site.id,site]));
+  const ordered=[...available,...state.freeJobs.map(id=>visited.get(id)).filter(site=>site&&!available.some(a=>a.id===site.id))];
+  const labels={anomaly:'调查异常信号',distress:'核对失联信标',ruins:'巡航遗迹测绘',contact:'近距通讯调查',
+    voyager:'核查古老探测器信号',facility:'调查失落设施',mirror:'核查不明导航回波',rescue:'定位求救器',
+    shadow:'背阴观测',escort:'协调民用护航',mediation:'通讯频道协调',buoy:'科学浮标观测','planet-survey':'建立行星档案'};
+  return ordered.map(site=>{
+    const record=state.encounters?.find(row=>row.id===site.id);
+    const surveyed=site.kind==='planet-survey'&&state.galaxyVisit?.surveys?.some(row=>row.id===site.id&&row.version===2);
+    return {id:site.id,title:site.kind==='planet-survey'?`${site.name} · 建立行星档案`:labels[site.kind]??'舰载调查',
+      canLocate:available.some(row=>row.id===site.id),
+      description:site.kind==='planet-survey'?'抵达目标的安全测绘区，降速后用舰载扫描建立档案。也可以不领任务，自由测绘。'
+        :site.name+'。在当地星图定位信号，抵达后按舰载提示行动；领取本身不结算。',
+      status:surveyed?'completed':record?.outcome?(record.outcome==='withdrawn'?'unavailable':'completed'):
+        state.freeJobs.includes(site.id)?'accepted':'available'};
+  });
+}
 function validateV2(state) {
   validateTraining(state);
   const { universe, trail } = state;
@@ -74,9 +120,18 @@ function validateV2(state) {
         || !siteInRange(surveySite(universe), trail.checkpoint)))) {
     throw new Error('探索种子或调查档案无效；数据未覆盖。');
   }
-  const system = state.trail ? neighborSystem(universe) : null;
+  if(state.freeRoam!==undefined){
+    const keys=state.freeRoam===true&&Array.isArray(state.freeVisits)?new Set(freeDestinations(universe).map(d=>d.id)):null;
+    if(!keys||state.freeVisits.length>keys.size||new Set(state.freeVisits).size!==state.freeVisits.length||
+      state.freeVisits.some(id=>!keys.has(id))||
+      (state.transit?.region&&state.transit.region!=='sol'&&state.transit.region!==state.roamingVisit?.id&&!state.freeVisits.includes(state.transit.region))||
+      !Array.isArray(state.freeJobs)||new Set(state.freeJobs).size!==state.freeJobs.length)throw Error('自由探索到访档案无效。');
+    const jobs=new Set(['sol',...state.freeVisits].flatMap(id=>missionSites(state,id)).map(row=>row.id));
+    if(state.freeJobs.length>jobs.size||state.freeJobs.some(id=>!jobs.has(id)))throw Error('自由探索委托档案无效。');
+  }else if(state.freeVisits!==undefined||state.freeJobs!==undefined)throw Error('探索档模式不符。');
+  const system = firstLaneOpen(state) ? neighborSystem(universe) : null;
   const galaxy=state.galaxyVisit===undefined ? null : firstGalaxyLane(universe);
-  if (galaxy && (!state.fieldwork?.receipt || !state.transit || state.galaxyVisit?.schema!==GALAXY_SCHEMA
+  if (galaxy && (!lanesOpen(state) || !state.transit || state.galaxyVisit?.schema!==GALAXY_SCHEMA
       || state.galaxyVisit?.id!==galaxy.id)) {
     throw new Error('银河到访档案无效；数据未覆盖。');
   }
@@ -92,15 +147,38 @@ function validateV2(state) {
       return false;
     })) throw new Error('逐星测绘档案无效；数据未覆盖。');
   }
+  if(state.galaxyVisit?.civilizations!==undefined){
+    const rows=state.galaxyVisit.civilizations, seen=new Set();
+    const validTime=t=>Number.isSafeInteger(t)&&t>0;
+    if(!galaxy||!Array.isArray(rows)||rows.length>galaxy.planets.length||rows.some(r=>{
+      const planet=galaxy.planets.find(x=>x.id===r?.id);
+      const c=planet&&firstGalaxyPlanetProfile(universe,r.id)?.civilization;
+      if(!c||seen.has(r.id)||(!r.signalAt_ms&&!r.sample))return true;
+      seen.add(r.id);
+      if(r.signalAt_ms!==undefined&&(!validTime(r.signalAt_ms)||!c.signal))return true;
+      const validSample=sample=>{
+        const altitude=finiteVector(sample?.offset_m)?Math.hypot(...sample.offset_m)-planet.radius_m:Infinity;
+        return validTime(sample?.time_ms)&&altitude>=80_000&&altitude<=.5*planet.radius_m+180_000;
+      };
+      if(r.sample&&(!validSample(r.sample)||
+          !state.galaxyVisit.surveys?.some(s=>s.id===r.id&&s.version===2&&s.data.evidence!=='no-confirmed-signals')))return true;
+      if(r.study!==undefined&&(!r.sample||!validSample(r.study)||r.study.observer!==state.campaignId
+        ||!researchBaseline(r.sample.offset_m,r.study.offset_m,r.study.time_ms-r.sample.time_ms)))return true;
+      if(r.diplomacy!==undefined&&!validDiplomacy(r.diplomacy,r.study,c,state.campaignId))return true;
+      return r.rendezvous!==undefined&&(!validRendezvous(r.rendezvous)||r.diplomacy?.decision!=='exchanged'
+        ||!canOfferRendezvous(c,r.diplomacy.response==='invitation'?'open':'restricted')
+        ||r.rendezvous.at_ms<r.diplomacy.closedAt_ms);
+    }))throw Error('文明档案无效；数据未覆盖。');
+  }
   const seven=state.sevenVisit===undefined ? null : sevenLaneWaypoints(universe);
-  if (seven && (!state.fieldwork?.receipt || !state.transit || state.sevenVisit.schema!==SEVEN_TRACK_VERSION ||
+  if (seven && (!lanesOpen(state) || !state.transit || state.sevenVisit.schema!==SEVEN_TRACK_VERSION ||
       state.sevenVisit.id!==seven.id || !Number.isSafeInteger(state.sevenVisit.epoch_s) || state.sevenVisit.epoch_s<0)) {
     throw new Error('七曜试飞档案无效；数据未覆盖。');
   }
   const previewLanes=[];
   if (state.orbitPreviews!==undefined) {
     if (!state.orbitPreviews || typeof state.orbitPreviews!=='object' || Array.isArray(state.orbitPreviews) ||
-        !state.fieldwork?.receipt || !state.transit) throw new Error('轨道观测档案无效；数据未覆盖。');
+        !lanesOpen(state) || !state.transit) throw new Error('轨道观测档案无效；数据未覆盖。');
     for (const [kind,visit] of Object.entries(state.orbitPreviews)) {
       if(!Object.hasOwn(PREVIEW_CONFIG,kind))throw new Error('轨道观测档案无效；数据未覆盖。');
       const lane=orbitPreviewLane(universe,kind);
@@ -110,10 +188,16 @@ function validateV2(state) {
       previewLanes.push(lane);
     }
   }
+  let roamingLane=null;
+  if(state.roamingVisit!==undefined){
+    if(!state.roamingPlanet||!state.fieldwork?.receipt||!state.transit)throw new Error('流浪行星航行档案无效。');
+    roamingLane=roamingRegion(universe,state.roamingPlanet,state.roamingVisit?.sector);
+    if(state.roamingVisit?.id!==roamingLane.id)throw new Error('流浪行星航行档案无效。');
+  }
   if (state.transit != null) {
     const t = state.transit;
-    const frontier=state.fieldwork?.receipt && system ? frontierSystem(universe) : null;
-    const lane=t.via == null ? system : t.via===frontier?.id ? frontier : t.via===galaxy?.id ? galaxy : t.via===seven?.id ? seven : previewLanes.find(l=>l.id===t.via);
+    const frontier=lanesOpen(state) && system ? frontierSystem(universe) : null;
+    const lane=t.via == null ? system : t.via===frontier?.id ? frontier : t.via===galaxy?.id ? galaxy : t.via===seven?.id ? seven : t.via===roamingLane?.id ? roamingLane : previewLanes.find(l=>l.id===t.via);
     const expected=t.region==='sol' ? lane?.homeArrival
       : t.region===lane?.id ? lane?.arrival : null;
     if (!expected || !Array.isArray(t.checkpoint) || t.checkpoint.length !== 3
@@ -131,19 +215,22 @@ function validateV2(state) {
     }
   }
   if (state.frontierVisit != null && (
-    !state.fieldwork?.receipt || state.frontierVisit !== frontierSystem(universe).id)) {
+    !lanesOpen(state) || state.frontierVisit !== frontierSystem(universe).id)) {
     throw new Error('星系到访记录无效；数据未覆盖。');
   }
   if (state.encounters != null) {
     const pool=['sol'];
     if (system) pool.push(system.id);
-    if (state.fieldwork?.receipt) pool.push(frontierSystem(universe).id);
+    if (lanesOpen(state)) pool.push(frontierSystem(universe).id);
     const known=new Map(pool.flatMap(id=>encounterSites(universe,id)).map(site=>[site.id,site.kind]));
     if (!Array.isArray(state.encounters) || state.encounters.length>known.size
         || state.encounters.some((e,i)=>e?.status!=='discovered' || !known.has(e.id)
           || known.get(e.id)!==e.kind || !validEncounterOutcome(e,universe.seed,system?.planet) || state.encounters.findIndex(x=>x?.id===e.id)!==i)) {
       throw new Error('巡航发现档案无效；数据未覆盖。');
     }
+  }
+  if (state.roamingPlanet!==undefined&&(!state.fieldwork?.receipt||!validRoamingRecord(universe,state.roamingPlanet))) {
+    throw new Error('流浪行星档案无效；数据未覆盖。');
   }
   if (state.compactResearch!==undefined) {
     const r=state.compactResearch, visit=state.orbitPreviews?.compact;
@@ -174,6 +261,7 @@ function upgradeV1(state) {
 const earned = state => state.ledger.reduce((sum,entry)=>sum+entry.amount,0) + (state.fieldwork?.receipt?.amount ?? 0)
   + (state.compactResearch?.uploadedAt_ms!=null ? COMPACT_RESEARCH_REWARD : 0);
 const projection = state => ({
+  ...(state.freeRoam?{freeRoam:true,visitedRegions:state.freeVisits.slice(),crewMissions:missionRows(state)}:{}),
   surveyed: state.surveyed,
   uploaded: state.ledger.length > 0,
   lifetime: earned(state),
@@ -181,16 +269,17 @@ const projection = state => ({
   shieldUpgrade: state.engineering?.id === SHIELD_UPGRADE.id,
   checkpoint: state.transit?.checkpoint ?? state.trail?.checkpoint ?? state.checkpoint,
   region: state.transit?.region ?? 'sol',
-  neighbor: state.trail ? neighborSystem(state.universe) : null,
-  frontier: state.fieldwork?.receipt ? frontierSystem(state.universe) : null,
+  neighbor: firstLaneOpen(state) ? neighborSystem(state.universe) : null,
+  frontier: lanesOpen(state) ? frontierSystem(state.universe) : null,
   frontierVisited: typeof state.frontierVisit==='string',
-  galaxy: state.fieldwork?.receipt ? firstGalaxySummary(state.universe) : null,
+  galaxy: lanesOpen(state) ? firstGalaxySummary(state.universe) : null,
   galaxyLocal: state.galaxyVisit?.id===state.transit?.region && state.galaxyVisit
     ? firstGalaxyLane(state.universe,state.galaxyVisit.liveOrbit) : null,
   galaxyVisited: !!state.galaxyVisit,
-  seven:state.fieldwork?.receipt ? sevenLaneSummary(state.universe) : null,
-  orbitPreviews:state.fieldwork?.receipt ? Object.keys(PREVIEW_CONFIG).map(kind=>orbitPreviewLane(state.universe,kind)).filter(Boolean) : [],
+  seven:lanesOpen(state) ? sevenLaneSummary(state.universe) : null,
+  orbitPreviews:lanesOpen(state) ? Object.keys(PREVIEW_CONFIG).map(kind=>orbitPreviewLane(state.universe,kind)).filter(Boolean) : [],
   orbitPreviewLocal:previewLocal(state),
+  roamingPlanet:state.roamingPlanet ? {id:state.roamingPlanet.id} : null,
   compactResearch:state.compactResearch ? {
     id:state.compactResearch.id,uploaded:state.compactResearch.uploadedAt_ms!==null,
     reward:COMPACT_RESEARCH_REWARD,reading:state.compactResearch.reading,
@@ -198,8 +287,18 @@ const projection = state => ({
   sevenLocal:state.sevenVisit?.id===state.transit?.region && state.sevenVisit
     ? sevenLaneScene(state.universe,state.sevenVisit,sevenPreviewTrack().data) : null,
 
+  civilizationRecords: (state.galaxyVisit?.civilizations??[]).map(r=>{
+    const c=r.study&&firstGalaxyPlanetProfile(state.universe,r.id).civilization;
+    return {id:r.id,signal:!!r.signalAt_ms,hasSample:!!r.sample,
+      ...(c?{study:{method:'remote-research',at_ms:r.study.time_ms,observer:r.study.observer,
+        habitat:c.habitat,observation:c.observation,propulsion:c.tech.propulsion,canHail:!!replyForCivilization(c)},
+        ...(r.diplomacy?{diplomacy:publicDiplomacy(r.diplomacy,c)}:{}),
+        canRendezvous:r.diplomacy?.decision==='exchanged'&&canOfferRendezvous(c,r.diplomacy.response==='invitation'?'open':'restricted'),
+        ...(r.rendezvous?{rendezvous:{...r.rendezvous,e1:r.rendezvous.e1.slice(),e2:r.rendezvous.e2.slice()}}:{})}:{})};
+  }),
   galaxySurveys: state.galaxyVisit?.surveys?.map(({id,version,source,recordedAt_ms,confidence,data})=>({
-    id,version,source,recordedAt_ms,confidence,data:{radius_m:data.radius_m,gravity_mm_s2:data.gravity_mm_s2},
+    id,version,source,recordedAt_ms,confidence,data:{radius_m:data.radius_m,gravity_mm_s2:data.gravity_mm_s2,
+      ...(version===2?{environment:{...data.environment},evidence:data.evidence}:{})},
   })) ?? [],
   encounters: state.encounters?.map(({id,kind,status,outcome,surveyMask,invited,telemetry,facilityPower,rescueAboard,negotiationMask,channelPlan,buoy})=>({
     id,kind,status,...(outcome ? {outcome} : {}),...(surveyMask ? {surveyMask} : {}),...(invited ? {invited} : {}),...(facilityPower ? {facilityPower} : {}),...(rescueAboard ? {rescueAboard} : {}),
@@ -214,12 +313,27 @@ const projection = state => ({
   siteSurveyed: state.trail !== null,
 });
 
-export function createExplorationStore(userDir, { write = replaceJson, now = ()=>performance.now(), wallTime = ()=>Date.now() } = {}) {
+export function createExplorationStore(userDir, { write = replaceJson, now = ()=>performance.now(), wallTime = ()=>Date.now(), freeRoam=false } = {}) {
+  const roam=createRoamingWorld();
+  const clock=()=>Math.floor(wallTime()/1000);
+  const project=state=>{
+    const display=projection(state);
+    if(state.roamingPlanet){
+      if(display.region==='sol'){
+        const reading=roam.locate(state.roamingPlanet,clock());
+        if(reading.status==='tracked')display.roamingDeparture=roamingDeparture(state.universe,state.roamingPlanet);
+      } else if(display.region===state.roamingVisit?.id){
+        display.roamingLocal=roam.flight(state.universe,state.roamingPlanet,state.roamingVisit.sector,clock());
+      }
+    }
+    return display;
+  };
   let channel=null, corridorTrail=null, escortTrack=null; // Neither unfinished sequence persists across a restart.
-  const file = path.join(userDir, 'exploration', 'campaign-v1.json');
+  const file = path.join(userDir, 'exploration', freeRoam?'free-roam-v1.json':'campaign-v1.json');
   function load() {
     try {
       const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!!state?.freeRoam!==freeRoam||freeRoam&&state?.version!==VERSION)throw Error('自由探索与训练档不能互换。');
       if (state?.version !== 1) return validateV2(state);
       const upgraded = upgradeV1(state);
       // Recreate the validated original atomically before touching the v1 file.
@@ -235,25 +349,47 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
   }
   function open() {
     const existing = load();
-    if (existing) return projection(existing);
+    if (existing) return project(existing);
     const campaignId = randomUUID();
     const state = validateV2({ version: VERSION, campaignId, surveyed: false, ledger: [], checkpoint: null,
       universe: { namespace: campaignId, seed: randomBytes(4).readUInt32BE(0), generation: GENERATOR_VERSION },
       trail: null,
+      ...(freeRoam?{freeRoam:true,freeVisits:[],freeJobs:[]}:{}),
     });
     write(file, state);
-    return projection(state);
+    return project(state);
   }
   function execute(action, p) {
     const state = load();
     if (!state) throw new Error('请先开启探索存档。');
-    if (action === 'scan') {
-      if (state.surveyed) return projection(state);
+    if(action==='accept-free-mission'){
+      if(!state.freeRoam)throw Error('请先进入单人自由探索。');
+      const site=missionRows(state).find(x=>x.id===p?.id&&x.canLocate);
+      if(!site||!['available','accepted'].includes(site.status))throw Error('当前区域没有可领取的该项委托。');
+      if(state.freeJobs.includes(site.id))return project(state);
+      state.freeJobs.push(site.id);
+    } else if (action==='trace-roaming') {
+      if(!state.fieldwork?.receipt)throw new Error('请先提交邻星系测绘。');
+      const t=Math.floor(wallTime()/1000),prior=state.roamingPlanet;
+      state.roamingPlanet??=roamingRecord(state.universe,t);
+      const roamingReading=roam.locate(state.roamingPlanet,t);
+      if(!prior)write(file,validateV2(state));
+      return {...project(state),roamingReading};
+    } else if(action==='jump-roaming') {
+      if(!state.roamingPlanet||state.transit?.region!=='sol'||
+          !siteInRange(roamingDeparture(state.universe,state.roamingPlanet),p))throw new Error('请先在太阳系抵达追踪跃迁航点。');
+      const reading=roam.locate(state.roamingPlanet,clock());
+      if(reading.status!=='tracked')throw new Error('流浪行星星历待续算，暂不能追踪跃迁。');
+      const lane=roamingRegion(state.universe,state.roamingPlanet,reading.position.sector);
+      state.roamingVisit={id:lane.id,sector:lane.sector};
+      state.transit={region:lane.id,checkpoint:lane.arrival,via:lane.id};
+    } else if (action === 'scan') {
+      if (state.surveyed) return project(state);
       if (!inScienceRange('moon', p)) throw new Error('需在月球轨道扫描区内完成测绘。');
       state.surveyed = true;
       state.checkpoint = p.slice();
     } else if (action === 'upload') {
-      if (state.ledger.length) return projection(state);
+      if (state.ledger.length) return project(state);
       if (!state.surveyed) throw new Error('没有待上传的测绘记录。');
       if (!finiteVector(p)) throw new Error('舰船状态不可用，稍后重试。');
       state.ledger.push({ id: STAGE, amount: REWARD, method:'ship' });
@@ -261,27 +397,29 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       if (!state.ledger.length || !siteInRange(surveySite(state.universe), p)) {
         throw new Error('请在深空信号覆盖范围内完成扫描。');
       }
-      if (state.trail) return projection(state);
+      if (state.trail) return project(state);
       state.trail = { id: surveySite(state.universe).id, checkpoint: p.slice() };
     } else if (action === 'jump-out' || action === 'jump-frontier' || action === 'jump-galaxy' || action === 'jump-seven' || (typeof action==='string' && action.startsWith('jump-') && Object.hasOwn(PREVIEW_CONFIG,action.slice(5))) || action === 'jump-home') {
       channel=null; corridorTrail=null; escortTrack=null;
-      if (!state.trail) throw new Error('请先完成深空信号调查。');
+      if (!firstLaneOpen(state)) throw new Error('请先完成深空信号调查。');
       const region=state.transit?.region ?? 'sol';
       const neighbor=neighborSystem(state.universe);
-      const frontier=state.fieldwork?.receipt ? frontierSystem(state.universe) : null;
+      const frontier=lanesOpen(state) ? frontierSystem(state.universe) : null;
       if (action==='jump-frontier' && !frontier) throw new Error('请先上传邻星系测绘，解锁新星系航线。');
-      const galaxy=state.fieldwork?.receipt && (action==='jump-galaxy' || state.galaxyVisit)
+      const galaxy=lanesOpen(state) && (action==='jump-galaxy' || state.galaxyVisit)
         ? firstGalaxyLane(state.universe) : null;
       if (action==='jump-galaxy' && !galaxy) throw new Error('请先上传邻星系测绘，解锁银河航线。');
-      const seven=state.fieldwork?.receipt && (action==='jump-seven' || state.sevenVisit) ? sevenLaneWaypoints(state.universe) : null;
+      const seven=lanesOpen(state) && (action==='jump-seven' || state.sevenVisit) ? sevenLaneWaypoints(state.universe) : null;
       if (action==='jump-seven' && !seven) throw new Error('请先上传邻星系测绘，解锁七曜航线。');
       const previewKind=action==='jump-home'
         ? Object.keys(state.orbitPreviews ?? {}).find(k=>state.orbitPreviews[k].id===region)
         : Object.hasOwn(PREVIEW_CONFIG,action.slice(5)) ? action.slice(5) : null;
-      if (previewKind && !state.fieldwork?.receipt) throw new Error('请先上传邻星系测绘，解锁轨道观测航线。');
+      if (previewKind && !lanesOpen(state)) throw new Error('请先上传邻星系测绘，解锁轨道观测航线。');
       const activePreview=previewKind ? orbitPreviewLane(state.universe,previewKind) : null;
       if (previewKind && !activePreview) throw new Error('该星区未发现可用观测航线。');
-      const lane=activePreview ?? (action==='jump-seven' || (action==='jump-home' && region===seven?.id) ? seven
+      const returningRoam=action==='jump-home'&&region===state.roamingVisit?.id
+        ? roamingRegion(state.universe,state.roamingPlanet,state.roamingVisit.sector) : null;
+      const lane=returningRoam ?? activePreview ?? (action==='jump-seven' || (action==='jump-home' && region===seven?.id) ? seven
         : action==='jump-galaxy' || (action==='jump-home' && region===galaxy?.id) ? galaxy
         : action==='jump-frontier' || (action==='jump-home' && region===frontier?.id) ? frontier : neighbor);
       const outbound=action!=='jump-home';
@@ -291,7 +429,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       }
       if (action==='jump-galaxy' && !state.galaxyVisit) {
         // Keep a valid old-format rollback before attempting the first P1 write.
-        const backup=path.join(path.dirname(file),'campaign-pre-p1.json');
+        const backup=path.join(path.dirname(file),state.freeRoam?'free-roam-pre-p1.json':'campaign-pre-p1.json');
         if (!fs.existsSync(backup)) write(backup,state);
         state.galaxyVisit={schema:GALAXY_SCHEMA,id:galaxy.id,liveOrbit:createLiveGalaxyOrbit(
           galaxySystem(state.universe,[2,0,0]),Math.floor(wallTime()/1000))};
@@ -307,21 +445,22 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       if (activePreview && outbound) {
         const now_s=Math.floor(wallTime()/1000);
         const prior=state.orbitPreviews?.[previewKind];
-        const duration=previewKind==='lagrange' ? lagrangePreviewTrack().duration_s : Infinity;
+        const duration=regionalTrackFor(previewKind)?.duration_s ?? Infinity;
         if (prior && now_s>=prior.epoch_s+duration) throw new Error('轨道星历已过期；航路暂不开放。');
         state.orbitPreviews??={};
         state.orbitPreviews[previewKind]??={schema:PREVIEW_VERSION,id:lane.id,epoch_s:now_s};
       }
       state.transit={region:outbound ? lane.id : 'sol',checkpoint:outbound ? lane.arrival : lane.homeArrival,
         ...(lane===neighbor ? {} : {via:lane.id})};
+      if(state.freeRoam&&outbound&&!state.freeVisits.includes(lane.id))state.freeVisits.push(lane.id);
       if (action==='jump-frontier') state.frontierVisit=frontier.id;
-    } else if (action === 'scan-galaxy-planet') {
+    } else if (['scan-galaxy-planet','listen-civilization','research-civilization','civilization-channel','civilization-rendezvous'].includes(action)) {
       const local=state.galaxyVisit?.id===state.transit?.region && state.galaxyVisit
         ? firstGalaxyLane(state.universe,state.galaxyVisit.liveOrbit) : null;
       let planet=local?.planets.find(point=>point.id===p?.id);
       if (!planet) throw new Error('请选择当前星系内的一颗行星。');
       const records=state.galaxyVisit.surveys ?? [];
-      if (records.some(r=>r.id===planet.id)) return projection(state);
+      if (action==='scan-galaxy-planet'&&records.some(r=>r.id===planet.id && r.version===2)) return project(state);
       if (planet.liveOrbit) {
         const t=p.orbitTime_s, wall=wallTime()/1000;
         if (!Number.isFinite(t) || t < planet.liveOrbit.epoch_s || Math.abs(wall-t) > 1800) {
@@ -330,19 +469,93 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
         const motion=compileGalaxySceneOrbit(planet.liveOrbit)(t);
         planet={...planet,orbitPos_m:motion.position,orbitVelocity_m_s:motion.velocity};
       }
-      if (!canSurveyPlanet(planet,p.position,p.velocity,p.sublight)) {
+      const model=firstGalaxyPlanetProfile(state.universe,planet.id),time_ms=Math.floor(wallTime());
+      const rows=state.galaxyVisit.civilizations??[], row=rows.find(x=>x.id===planet.id)??{id:planet.id};
+      if(action==='listen-civilization'){
+        // A passive listen returns only a positive receiver event, not absence,
+        // civilization stats, or a second copy of the whole campaign state.
+        if(!inReceiverRange(planet,p.position)||!model?.civilization?.signal)return {radio:null};
+        if(!row.signalAt_ms){
+          row.signalAt_ms=time_ms;
+          if(!rows.includes(row))rows.push(row);
+          state.galaxyVisit.civilizations=rows;
+          write(file,validateV2(state));
+        }
+        return {radio:{id:planet.id,signal:true}};
+      }
+      if(action==='civilization-rendezvous'){
+        if(row.diplomacy?.decision!=='exchanged'||!canOfferRendezvous(model?.civilization,
+          row.diplomacy.response==='invitation'?'open':'restricted'))throw Error('对方尚未同意会合，或不具备近地航天能力。');
+        const meeting=row.rendezvous;
+        if(p.choice==='arrange'){
+          if(meeting)return project(state);
+          if(!canResearchCivilization(planet,p.position,p.velocity,p.sublight))throw Error('请先返回安全通讯轨道。');
+          row.rendezvous=newRendezvous(planet,p.position,Math.max(time_ms,row.diplomacy.closedAt_ms));
+        }else if(p.choice==='depart'||p.choice==='meet'){
+          if(!meeting)throw Error('尚未安排会合。');
+          if(meeting.outcome)return project(state);
+          if(time_ms<meeting.at_ms)throw Error('舰上时间尚未同步。');
+          if(p.choice==='meet'&&!canCompleteRendezvous(rendezvousTarget(planet,meeting,time_ms),p.position,p.velocity,p.sublight))
+            throw Error('保持 7–24 公里间距，将相对速度降到 120 m/s 以下，再请求会合。');
+          meeting.outcome=p.choice==='meet'?'met':'withdrawn';
+          meeting.closedAt_ms=time_ms;
+        }else throw Error('未知的会合操作。');
+        write(file,validateV2(state));
+        return project(state);
+      }
+      if(action==='civilization-channel'){
+        const answer=replyForCivilization(model?.civilization);
+        if(!row.study||!answer)throw Error('文明尚未确认，或没有可建立双向联系的通讯渠道。');
+        if(!canResearchCivilization(planet,p.position,p.velocity,p.sublight))
+          throw Error('请在该行星的安全通讯轨道内操作，曲速中不能建立会话。');
+        const log=row.diplomacy;
+        if(p.choice==='hail'){
+          if(log)return project(state);
+          row.diplomacy={openedAt_ms:Math.max(time_ms,row.study.time_ms)};
+        }else if(p.choice==='receive'){
+          if(!log)throw Error('请先发送通讯请求。');
+          if(log.replyAt_ms)return project(state);
+          if(time_ms-log.openedAt_ms<DIPLOMACY_DELAY_ms)throw Error('正在等待回讯。');
+          Object.assign(log,{replyAt_ms:time_ms,response:answer});
+        }else if(p.choice==='exchange'||p.choice==='withdraw'){
+          if(!log?.replyAt_ms||log.response==='declines')throw Error('没有双方同意的通讯邀请。');
+          if(log.decision)return project(state);
+          if(time_ms<log.replyAt_ms)throw Error('舰上时间尚未同步。');
+          Object.assign(log,{closedAt_ms:time_ms,decision:p.choice==='exchange'?'exchanged':'withdrawn'});
+          if(p.choice==='exchange')log.contactObserver=state.campaignId;
+        }else throw Error('未知的通讯操作。');
+        write(file,validateV2(state));
+        return project(state);
+      }
+      const allowed=action==='research-civilization'?canResearchCivilization:canSurveyPlanet;
+      if (!allowed(planet,p.position,p.velocity,p.sublight)) {
         throw new Error('仅可在目标行星安全测绘范围内，退出曲速并降低速度后采样。');
       }
-      state.galaxyVisit.surveys=[...records,createPlanetSurvey(planet,wallTime())];
+      if(action==='research-civilization'){
+        if(!model?.civilization||!records.some(r=>r.id===planet.id&&r.version===2&&r.data.evidence!=='no-confirmed-signals'))
+          throw Error('先完成有异常信号的行星测绘。');
+        if(row.study)return project(state);
+        const offset_m=relativePosition(planet,p.position);
+        if(!row.sample)row.sample={offset_m,time_ms};
+        else {
+          if(!researchBaseline(row.sample.offset_m,offset_m,time_ms-row.sample.time_ms))
+            throw Error('沿轨道横向移动至少 25 公里，再从另一条视线复测。');
+          row.study={observer:state.campaignId,time_ms,offset_m};
+        }
+        if(!rows.includes(row))rows.push(row);
+        state.galaxyVisit.civilizations=rows;
+      } else {
+        state.galaxyVisit.surveys=[...records.filter(r=>r.id!==planet.id),createPlanetSurvey(planet,time_ms,model)];
+      }
     } else if (action === 'scan-neighbor') {
-      const system = state.trail ? neighborSystem(state.universe) : null;
+      const system = firstLaneOpen(state) ? neighborSystem(state.universe) : null;
       if (!system || state.transit?.region !== system.id || !planetSurveyRange(system.planet,p)) {
         throw new Error('需在邻星系行星的安全测绘轨道内完成扫描。');
       }
-      if (state.fieldwork) return projection(state);
+      if (state.fieldwork) return project(state);
       state.fieldwork = {id:system.planet.id,location:p.slice(),receipt:null};
     } else if (action === 'upload-neighbor') {
-      if (state.fieldwork?.receipt) return projection(state);
+      if (state.fieldwork?.receipt) return project(state);
       if (!state.fieldwork) throw new Error('没有待上传的邻星系测绘记录。');
       if (!finiteVector(p)) throw new Error('舰船状态不可用，稍后重试。');
       state.fieldwork.receipt = {id:state.fieldwork.id,amount:NEIGHBOR_REWARD,method:'ship'};
@@ -352,19 +565,19 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       if (!reading||p?.id!==scene.optics.id) {
         throw new Error('请在本黑洞的安全观测点停稳，退出曲速后采集。');
       }
-      if (state.compactResearch) return projection(state);
+      if (state.compactResearch) return project(state);
       state.compactResearch={id:scene.optics.id,epoch_s:scene.epoch_s,reading,
         sample:{position:p.position.slice(),velocity:p.velocity.slice(),sublight:true},
         capturedAt_ms:Math.max(scene.epoch_s*1000,Math.floor(wallTime())),uploadedAt_ms:null};
     } else if (action === 'upload-compact') {
       const r=state.compactResearch;
       if(!r||p?.id!==r.id)throw new Error('没有待上传的黑洞观测数据。');
-      if(r.uploadedAt_ms!==null)return projection(state);
+      if(r.uploadedAt_ms!==null)return project(state);
       r.uploadedAt_ms=Math.max(r.capturedAt_ms,Math.floor(wallTime()));
     } else if (action === 'discover-encounter') {
       const region=state.transit?.region ?? 'sol';
       const records=state.encounters ?? [];
-      if (records.some(record=>record.id===p?.id)) return projection(state);
+      if (records.some(record=>record.id===p?.id)) return project(state);
       const receipt=discoverEncounter(state.universe,region,p?.id,p?.position,records.map(r=>r.id));
       if (!receipt) throw new Error('只有抵达当前星系的信号范围，才能记录巡航发现。');
       state.encounters=[...records,receipt];
@@ -373,7 +586,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       const target=encounterSites(state.universe,region).find(row=>row.id===p?.id && row.kind==='anomaly');
       const receipt=state.encounters?.find(record=>record.id===p?.id);
       if (!target || receipt?.kind!=='anomaly') throw new Error('请先在当地扫描这处未知回波。');
-      if (receipt.outcome) return projection(state);
+      if (receipt.outcome) return project(state);
       const result=qChoiceResult(receipt,p?.choice);
       if (!result) throw new Error('这不是有效的调查选择。');
       // Withdrawal may be logged anywhere in the system and never blocks flight.
@@ -385,7 +598,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       const receipt=state.encounters?.find(record=>record.id===p?.id);
       const relay=distressRelay(state.universe,region,receipt);
       if (!relay) throw new Error('请先在当地扫描原始求救信标。');
-      if (receipt.outcome) return projection(state);
+      if (receipt.outcome) return project(state);
       if (p.choice==='recover') {
         if (!siteInRange(relay,p.position)) throw new Error('只能在撤离记录中继现场读取证据。');
         receipt.outcome='recovered';
@@ -397,13 +610,13 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       const receipt=state.encounters?.find(record=>record.id===p?.id);
       const observations=ruinsObservations(state.universe,region,receipt);
       if (observations.length===0) throw new Error('请先在太阳系扫描遗迹的原始回波。');
-      if (receipt.outcome) return projection(state);
+      if (receipt.outcome) return project(state);
       if (p.choice==='withdraw') {
         receipt.outcome='withdrawn';
       } else if (p.choice==='sample') {
         const view=observations.find(point=>point.id===p.waypoint);
         if (!view || !siteInRange(view,p.position)) throw new Error('请飞到所选观测位范围内再进行被动采样。');
-        if ((receipt.surveyMask ?? 0)&view.bit) return projection(state);
+        if ((receipt.surveyMask ?? 0)&view.bit) return project(state);
         receipt.surveyMask=(receipt.surveyMask ?? 0)|view.bit;
         if (receipt.surveyMask===RUINS_FULL_MASK) receipt.outcome='charted';
       } else throw new Error('这不是有效的测绘选择。');
@@ -414,9 +627,9 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       if (!target) throw new Error('请先在当地扫描未知接触边界。');
       if (p.choice==='cancel') {
         channel=null;
-        return projection(state);
+        return project(state);
       }
-      if (receipt.outcome) return projection(state);
+      if (receipt.outcome) return project(state);
       if (p.choice==='withdraw') {
         channel=null;
         receipt.outcome='withdrawn';
@@ -429,7 +642,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
           channel=null;
           throw new Error('请留在距离边界中心 90 至 155 公里的范围内监听。');
         }
-        if (receipt.invited) return projection(state);
+        if (receipt.invited) return project(state);
         const stamp=now();
         if (p.choice==='start') {
           channel={id:receipt.id, first:stamp, last:stamp};
@@ -439,7 +652,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
         }
         channel.last=stamp;
         const left=CONTACT_PROTOCOL.hold_ms-(stamp-channel.first);
-        if (left>0) return {...projection(state),contactWait_ms:left};
+        if (left>0) return {...project(state),contactWait_ms:left};
         receipt.invited=true;
         channel=null;
       } else throw new Error('这不是有效的接触操作。');
@@ -448,7 +661,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       const receipt=state.encounters?.find(record=>record.id===p?.id && record.kind==='voyager');
       const anchor=receipt && encounterSites(state.universe,region).find(row=>row.id===receipt.id);
       if (!anchor) throw new Error('请先在当地扫描旧式信标。');
-      if (receipt.outcome) return projection(state);
+      if (receipt.outcome) return project(state);
       if (p.choice==='withdraw') {
         receipt.outcome='withdrawn';
       } else if (p.choice==='record') {
@@ -463,11 +676,11 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       const receipt=state.encounters?.find(record=>record.id===p?.id && record.kind==='facility');
       const facility=receipt && encounterSites(state.universe,region).find(row=>row.id===receipt.id);
       if (!facility) throw new Error('请先在当地扫描休眠设施。');
-      if (receipt.outcome) return projection(state);
+      if (receipt.outcome) return project(state);
       if (p.choice==='withdraw') {
         receipt.outcome='withdrawn';
       } else if (isFacilityPower(p.choice)) {
-        if (receipt.facilityPower===p.choice) return projection(state);
+        if (receipt.facilityPower===p.choice) return project(state);
         if (receipt.facilityPower) throw new Error('最后一份电力已分配，不能切换系统。');
         if (!siteInRange(facility,p.position)) throw new Error('必须在休眠设施附近才能分配供电。');
         receipt.facilityPower=p.choice;
@@ -488,9 +701,9 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       if (!corridor) throw new Error('请先在当地扫描伪航标。');
       if (p.choice==='cancel') {
         corridorTrail=null;
-        return projection(state);
+        return project(state);
       }
-      if (receipt.outcome) return projection(state);
+      if (receipt.outcome) return project(state);
       if (p.choice==='withdraw') {
         corridorTrail=null;
         receipt.outcome='withdrawn';
@@ -511,7 +724,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
         corridorTrail={id:receipt.id,stamp,position:p.position.slice()};
         const goal=MIRROR_PROTOCOL.length_m-MIRROR_PROTOCOL.endSlack_m;
         if (reading.along<goal) {
-          return {...projection(state),corridorPercent:Math.max(0,Math.floor(100*reading.along/goal))};
+          return {...project(state),corridorPercent:Math.max(0,Math.floor(100*reading.along/goal))};
         }
         receipt.outcome='verified';
         corridorTrail=null;
@@ -520,7 +733,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       const region=state.transit?.region ?? 'sol';
       const receipt=state.encounters?.find(record=>record.id===p?.id && record.kind==='rescue');
       if (!receipt) throw new Error('请先在当地扫描漂移救生舱。');
-      if (receipt.outcome) return projection(state);
+      if (receipt.outcome) return project(state);
       if (p.choice==='deliver') {
         if (!receipt.rescueAboard) throw new Error('尚未接回救生舱乘员。');
         if (p.sublight!==true || !canHandOffRescue(region,p.position,p.velocity)) {
@@ -531,7 +744,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
         const target=encounterSites(state.universe,region).find(row=>row.id===receipt.id && row.kind==='rescue');
         if (!target) throw new Error('载入的是另一个星系；请先返回救生舱所在区域。');
         if (p.choice==='board') {
-          if (receipt.rescueAboard) return projection(state);
+          if (receipt.rescueAboard) return project(state);
           if (p.sublight!==true || !canBoardRescue(rescueSignal(target,wallTime()),p.position,p.velocity)) {
             throw new Error('靠近救生舱并匹配低相对速度后，才能传送。');
           }
@@ -546,7 +759,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       const receipt=state.encounters?.find(record=>record.id===p?.id && record.kind==='escort');
       const target=encounterSites(state.universe,region).find(row=>row.id===receipt?.id && row.kind==='escort');
       if (!target) throw new Error('请先在当地扫描民用货舰呼号。');
-      if (receipt.outcome) return projection(state);
+      if (receipt.outcome) return project(state);
       if (p.choice==='withdraw') {
         receipt.outcome='withdrawn';
       } else {
@@ -561,11 +774,11 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
             // Keep the last verified sample if saving fails so the client can hold/retry.
             write(file,validateV2(state));
             escortTrack=null;
-            return projection(state);
+            return project(state);
           }
           escortTrack={id:target.id,...next};
         } else throw new Error('货舰暂未处于该航行阶段。');
-        return {...projection(state), escort:{distance:escortTrack.distance,moving:escortTrack.time!==undefined}};
+        return {...project(state), escort:{distance:escortTrack.distance,moving:escortTrack.time!==undefined}};
       }
     } else if (action === 'resolve-buoy') {
       const region=state.transit?.region ?? 'sol';
@@ -573,7 +786,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       const system=neighborSystem(state.universe);
       const target=encounterSites(state.universe,region).find(row=>row.id===receipt?.id && row.kind==='buoy');
       if (!target || region!==system.id) throw new Error('请先在当地扫描科学浮标委托。');
-      if (receipt.outcome) return projection(state);
+      if (receipt.outcome) return project(state);
       if (p.choice==='withdraw') {
         receipt.outcome='withdrawn';
       } else if (p.choice==='deploy') {
@@ -588,7 +801,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       const receipt=state.encounters?.find(e=>e.id===p?.id && e.kind==='mediation');
       const target=encounterSites(state.universe,region).find(row=>row.id===receipt?.id && row.kind==='mediation');
       if (!target) throw new Error('请先在当地扫描重叠的导航广播。');
-      if (receipt.outcome) return projection(state);
+      if (receipt.outcome) return project(state);
       const contacts=diplomacyContacts(target);
       if (p.choice==='withdraw') {
         receipt.outcome='withdrawn';
@@ -597,7 +810,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
         if ((i!==0 && i!==1) || p.sublight!==true || !siteInRange(contacts[i],p.position)) {
           throw new Error('请抵达对应一方的通讯中继，退出曲速后再询问。');
         }
-        if ((receipt.negotiationMask ?? 0)&(1<<i)) return projection(state);
+        if ((receipt.negotiationMask ?? 0)&(1<<i)) return project(state);
         receipt.negotiationMask=(receipt.negotiationMask ?? 0)|(1<<i);
       } else if (p.choice==='propose') {
         if (receipt.negotiationMask!==DIPLOMACY.both) throw new Error('尚未收齐双方的频道条件。');
@@ -615,7 +828,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
       const receipt=state.encounters?.find(record=>record.id===p?.id && record.kind==='shadow');
       const survey=shadowSurvey(state.universe,region,receipt);
       if (!survey) throw new Error('请先在当地扫描遗迹弱回波。');
-      if (receipt.outcome) return projection(state);
+      if (receipt.outcome) return project(state);
       if (p.choice==='withdraw') {
         receipt.outcome='withdrawn';
       } else if (p.choice==='observe') {
@@ -625,7 +838,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
         receipt.outcome='observed';
       } else throw new Error('这不是有效的背阴观测操作。');
     } else if (action === 'install-shield-upgrade') {
-      if (state.engineering) return projection(state);
+      if (state.engineering) return project(state);
       if (!state.fieldwork?.receipt || earned(state) < SHIELD_UPGRADE.lifetimeRequired
           || earned(state) < SHIELD_UPGRADE.cost) {
         throw new Error('先上传邻星系测绘，解锁工程图。');
@@ -640,7 +853,7 @@ export function createExplorationStore(userDir, { write = replaceJson, now = ()=
     }
     write(file, validateV2(state));
     if (action==='resolve-escort') escortTrack=null;
-    return projection(state);
+    return project(state);
   }
   return { open, execute };
 }

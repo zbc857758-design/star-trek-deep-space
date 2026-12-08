@@ -2,7 +2,9 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
-<title>Enterprise-D Flight</title>
+<title>深空探索 · P1</title>
+<link rel="stylesheet" href="./galaxyOverview.css">
+<link rel="stylesheet" href="./freeMissionBoard.css">
 <style>
 body.black-hole-film > :not(#view):not(#black-hole-film-exit):not(script) { display:none !important; }
 body.black-hole-film #view { outline:none; }
@@ -133,6 +135,11 @@ body.black-hole-film #view { outline:none; }
     font: 11px ui-monospace, Menlo, monospace; border-bottom: 1px solid rgba(90, 150, 210, 0.12); }
   .sm-results div:last-child { border-bottom: none; }
   .sm-results div:hover { background: rgba(90, 160, 230, 0.18); color: var(--accent); }
+  #time-reset,#sm-launch-route,#sm-clear-route { color:var(--accent); font:inherit; padding:.3em .6em; border:1px solid var(--line); border-radius:5px; background:#101e2d; cursor:pointer; }
+  #time-reset { white-space:nowrap; color:var(--warn); }
+  #sm-launch-route { margin-top:.4rem; }
+  #sm-launch-route:disabled,#sm-clear-route:disabled { opacity:.45; cursor:default; }
+  #time-reset[hidden],#sm-launch-route[hidden],#sm-clear-route[hidden] { display:none; }
   #starmap-status { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--dim); font: 10.5px ui-monospace, Menlo, monospace; }
 
   /* 星图聚焦视图：轨道舰船列表 + 操作 */
@@ -206,6 +213,11 @@ body.black-hole-film #view { outline:none; }
     border-radius: 18px; backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
     box-shadow: 0 30px 90px rgba(0,0,0,.55);
   }
+  #title-screen { width: min(36rem, 88vw); padding: 2rem; }
+  #title-screen[hidden], #ship-selection[hidden] { display: none; }
+  #title-screen h1 { font-size: clamp(2rem, 6vw, 4rem); letter-spacing: .04em; margin: .35em 0; }
+  #title-screen p { color: var(--dim); margin: 0 0 1em; }
+  #title-screen .ss-actions { display: flex; gap: .6rem; flex-wrap: wrap; }
   .ss-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .ss-eyebrow { font: 10px ui-monospace, Menlo, monospace; letter-spacing: .34em; color: var(--accent); opacity: .8; }
   .ss-top-actions { display: flex; gap: 8px; }
@@ -429,6 +441,58 @@ body.black-hole-film #view { outline:none; }
     #pause-menu { padding: .85rem; }
     .pause-key-list { grid-template-columns: 1fr; }
   }
+  #starmap[data-layer=galaxy] > :is(.sm-search,#starmap-canvas,#starmap-focus,#starmap-crew,#starmap-status,#sm-launch-route,#sm-clear-route){display:none}
+  #p1-galaxy-overview[hidden]{display:none;}
+
+  /* Scale interface independently of the flight canvas and leave flight units alone. */
+  :root {
+    --ui-font:clamp(12px, min(.87vw,1.55vh), 22px);
+    --ui-size:calc(var(--ui-font) * var(--hud-user-scale,1));
+    font-size:var(--ui-size);
+  }
+  body { font-size: 1rem; }
+  #ops-menu { height:auto; min-height:2.7rem; gap:.55rem; padding:.24rem .55rem; font-size:.85rem; }
+  #ops-crumb { letter-spacing:.04em; }
+  #ops-items { gap:.35rem; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
+  #ops-items button, #quick-warp {
+    display:inline-flex; align-items:center; gap:.25rem; font:inherit; padding:.38rem .45rem; min-height:1.95rem;
+    background:#101f2b; color:var(--fg); border:1px solid #41677e; border-radius:.35rem; cursor:pointer;
+  }
+  #ops-items button:hover, #quick-warp:hover, #quick-warp[aria-pressed=true] {border-color:var(--accent);color:var(--accent);}
+  #ops-menu button:focus-visible,#ops-menu input:focus-visible {outline:2px solid var(--warn);outline-offset:-2px;}
+  #ops-items button:disabled {opacity:.55;cursor:default;}
+  #quick-warp { flex:none; white-space:nowrap; }
+  .ops-form {display:flex;align-items:center;gap:.35rem;flex:none;min-width:max-content;}
+  .ops-form label {display:flex;align-items:center;gap:.35rem;}
+  .ops-form input {font:inherit;color:var(--fg);background:#07121b;border:1px solid #76b9d2;padding:.34rem;width:5.8rem;border-radius:.3rem;}
+  .ops-form output {color:var(--accent);margin-left:.2rem;}
+  #ops-foot,.ops-note {font-size:.78rem;}
+  #starmap-btn {min-height:1.95rem; min-width:1.95rem;display:grid;place-items:center;}
+  #starmap-btn svg {width:1.12rem;height:1.12rem;}
+  #hud-msg {font-size:.9rem;}
+  #ops-col {font-size:.94rem;width:min(62rem,calc(100% - 1.2rem));gap:.6rem;}
+  .hud-bank {padding:.55rem .65rem;}
+  .hud-bank-head small,.hud-metric .k {font-size:.83rem;}
+  .hud-metric.hud-feature .v {font-size:1.28rem;}
+  #starmap {width:min(40rem,calc(100vw - 1rem));top:3.35rem;right:.5rem;max-height:calc(100vh - 4rem);overflow:auto;}
+  #starmap.big {width:min(72rem,95vw);max-height:92vh;}
+  :is(.sm-head,.sm-search input,.sm-results div,#starmap-status,.sm-focus button,.sm-ship-row.sm-ship-child,.sm-empty) {font-size:.86rem;}
+  #sm-focus-name {font-size:.95rem;}
+  #target-panel {width:min(18rem,45vw);top:3.3rem;font-size:.85rem;}
+  .pause-display label {display:flex;justify-content:space-between;}
+  .pause-display select {font:inherit;color:var(--fg);background:#102835;border:1px solid #5a91a9;padding:.25rem;}
+  .pause-display button {margin-top:.5rem;}
+  @media (max-width:900px) {#ops-foot,.ops-note {display:none;}}
+  @media (max-width:510px) {#ops-crumb{display:none;} .hud-bank {padding:.35rem;}}
+
+  .ss-panel {width:min(67rem,94vw);max-height:96dvh;overflow:auto;padding:1.35rem;}
+  .ss-panel h2 {font-size:1.7rem;}
+  .ss-top,.ss-top-actions,.ss-actions {flex-wrap:wrap;}
+  .ss-list {grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr));}
+  .ss-name {font-size:1.04rem;}
+  :is(.ss-eyebrow,.ss-world-label,.ss-place,.ss-meta,.ss-id,.ss-hint,#start-screen button,#start-screen select,#start-screen input) {font-size:.87rem;}
+  #exp-panel {inset:auto .6rem clamp(106px,16vh,8rem) auto; width:min(24rem,calc(100vw - 1.2rem));max-height:calc(100dvh - clamp(106px,16vh,8rem) - 3.5rem);font-size:.94rem;}
+  #exp-panel :is(summary small,output,button,.exp-section h2),#starmap :is(button,.sm-dock-hint) {font-size:.85rem;}
 </style>
 <link rel="stylesheet" href="app://bundle/src/renderer/settings/firstOfficerTutorial.css">
 <script type="importmap">
@@ -453,6 +517,8 @@ body.black-hole-film #view { outline:none; }
     <div id="ops-items"></div>
     <span id="ops-foot"></span>
     <div id="hud-msg"></div>
+    <button id="time-reset" type="button" title="F10 恢复正常时间" hidden>恢复 1×</button>
+    <button id="quick-warp" type="button" title="打开曲速控制">曲速</button>
     <button id="starmap-btn" title="星图" aria-label="星图">
       <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">
         <circle cx="8" cy="8" r="6" />
@@ -507,10 +573,20 @@ body.black-hole-film #view { outline:none; }
 
   <!-- 开始界面 -->
   <div id="start-screen" style="display:none">
-    <div class="ss-panel">
+    <section id="title-screen" class="ss-panel" aria-labelledby="title-name">
+      <div class="ss-eyebrow">DEEP SPACE · EXPLORATION</div>
+      <h1 id="title-name">深空</h1>
+      <p>深空飞行 · 单人探索</p>
+      <nav class="ss-actions" aria-label="游戏模式">
+        <button type="button" id="title-solo" class="primary">单人游戏</button>
+        <button type="button" id="title-lan" hidden>本地联机</button>
+      </nav>
+    </section>
+    <div id="ship-selection" class="ss-panel" hidden>
       <div class="ss-top">
-        <div class="ss-eyebrow">U.S.S. ENTERPRISE · DEEP SPACE</div>
-        <div class="ss-top-actions">
+        <div class="ss-eyebrow">DEEP SPACE · FLIGHT CONFIGURATION</div>
+        <div class="ss-top-actions ss-actions">
+          <button type="button" id="ss-title-back">返回主菜单</button>
           <button id="ss-scene-editor" type="button" title="编辑星系内的友舰 / 敌舰 / 空间站部署">场景编辑器</button>
           <button id="ss-new-ship" type="button" title="导入自己的模型，制作新的飞船">＋ 制作新飞船</button>
         </div>
@@ -533,6 +609,7 @@ body.black-hole-film #view { outline:none; }
       <div class="ss-actions">
         <button id="ss-start" class="primary" disabled>进入舰桥</button>
         <button id="ss-exploration" type="button" hidden>银河探索 · 训练远征</button>
+        <button id="ss-free-exploration" type="button" hidden>单人自由探索</button>
         <button id="ss-edit" disabled>编辑飞船</button>
         <button id="ss-delete" class="danger" disabled>删除飞船</button>
         <button id="ss-open-ships">打开飞船文件夹</button>
@@ -569,6 +646,7 @@ body.black-hole-film #view { outline:none; }
       <p id="exp-objective"></p>
       <div class="exp-actions">
         <button id="exp-course" type="button">设置航线</button>
+        <button id="exp-free-jobs" type="button" hidden>查看并领取委托</button>
         <button id="exp-action" class="primary" type="button" aria-describedby="exp-feedback">开始扫描</button>
       </div>
       <output id="exp-feedback" aria-live="polite"></output>
@@ -578,6 +656,7 @@ body.black-hole-film #view { outline:none; }
       <p id="exp-galaxy-state"></p>
       <button id="exp-galaxy-route" type="button">在星图定位银河航点</button>
       <button id="exp-seven-route" type="button" hidden>在星图定位七曜试飞区</button>
+      <button id="exp-chaos-route" type="button" hidden>在星图定位离弦混沌三星</button>
       <button id="exp-lagrange-route" type="button" hidden>在星图定位等边三星</button>
       <button id="exp-relativity-route" type="button" hidden>在星图定位弦渊黑洞</button>
       <button id="exp-compact-route" type="button" hidden>在星图定位新发现的黑洞</button>
@@ -586,7 +665,27 @@ body.black-hole-film #view { outline:none; }
       <button id="exp-black-hole-film" type="button" hidden>舰外电影镜头</button>
       <div id="exp-galaxy-planets" class="exp-actions" aria-label="选择行星航线"></div>
       <button id="exp-galaxy-survey" class="primary" type="button" hidden aria-describedby="exp-galaxy-survey-status">测绘选中的行星</button>
+      <button id="exp-civ-orbit" type="button" hidden>转入文明观测轨道</button>
+      <button id="exp-civ-research" type="button" hidden aria-describedby="exp-galaxy-survey-status">开始文明远距研究</button>
       <output id="exp-galaxy-survey-status" aria-live="polite" hidden></output>
+      <div id="exp-civ-channel" hidden aria-label="外交通讯">
+        <output id="exp-civ-channel-status" aria-live="polite"></output>
+        <div class="exp-actions">
+          <button id="exp-civ-hail" type="button" hidden>呼叫对方</button>
+          <button id="exp-civ-receive" type="button" hidden>接收回讯</button>
+          <button id="exp-civ-exchange" type="button" hidden>同意交换身份</button>
+          <button id="exp-civ-withdraw" type="button" hidden>礼貌结束通讯</button>
+        </div>
+      </div>
+      <div id="exp-civ-meeting" hidden aria-label="民用联络艇会合">
+        <output id="exp-meeting-status" aria-live="off"></output>
+        <div class="exp-actions">
+          <button id="exp-meeting-arrange" type="button" hidden>安排联络艇会合</button>
+          <button id="exp-meeting-course" type="button" hidden>星图定位联络艇</button>
+          <button id="exp-meeting-meet" type="button" hidden>确认安全会合</button>
+          <button id="exp-meeting-depart" type="button" hidden>礼貌取消会合</button>
+        </div>
+      </div>
       <div id="exp-terrain-inspection" hidden>
         <div class="exp-actions">
           <button id="exp-terrain-intent" type="button">开启近地地形调查</button>
@@ -598,8 +697,14 @@ body.black-hole-film #view { outline:none; }
       <details id="exp-galaxy-brief" hidden>
         <summary>舰长简报</summary>
         <p id="exp-galaxy-brief-result"></p>
-        <p>基础读数来自轨道测绘模型。M 级待评估，早晚温差未测，文明状态未知。</p>
+        <p>轨道测绘读数由舰载传感器估算。掠过捕获信号不等于确认文明。</p>
       </details>
+    </section>
+    <section id="exp-roaming-trace" class="exp-section" aria-label="流浪行星星历" hidden>
+      <h2>流浪行星星历</h2>
+      <button id="exp-roaming-locate" type="button" aria-describedby="exp-roaming-status">查询流浪行星位置</button>
+      <button id="exp-roaming-route" type="button" hidden>星图定位追踪跃迁航点</button>
+      <output id="exp-roaming-status" aria-live="polite"></output>
     </section>
     <section id="exp-compact-research" class="exp-section" aria-label="黑洞观测委托" hidden>
       <h2>黑洞观测委托</h2>
@@ -706,7 +811,15 @@ body.black-hole-film #view { outline:none; }
     </div>
     <div id="starmap-crew" hidden></div>
     <div id="starmap-status">未选择目标</div>
+    <button id="sm-launch-route" type="button" hidden>开始自动曲速</button>
+    <button id="sm-clear-route" type="button" hidden>清除航线</button>
+    <div class="exp-actions" aria-label="星图范围">
+      <button type="button" id="p1-chart-local" aria-pressed="true">本地星图</button>
+      <button type="button" id="p1-chart-galaxy" aria-pressed="false">银河总览</button>
+    </div>
+    <div id="p1-galaxy-overview" hidden></div>
   </div>
+  <section id="free-mission-board" hidden></section>
   <aside id="first-officer-briefing" aria-labelledby="tutorial-title" hidden>
     <header><strong>舰桥通讯 · 大副</strong><small data-tut-progress></small></header>
     <div aria-live="polite">
@@ -722,17 +835,23 @@ body.black-hole-film #view { outline:none; }
   </aside>
   <dialog id="pause-menu" aria-labelledby="pause-title">
     <header class="pause-header">
-      <div><p>STAR TREK · DEEP SPACE</p><h1 id="pause-title">已暂停</h1></div>
+      <div><p>DEEP SPACE · EXPLORATION</p><h1 id="pause-title">已暂停</h1></div>
       <small>舰桥终端</small>
     </header>
     <section data-view="home" class="pause-home">
       <button type="button" data-resume class="pause-primary">继续游戏</button>
       <button type="button" data-settings>设置</button>
+      <button type="button" data-title>返回主菜单</button>
       <button type="button" data-tutorial hidden>大副 · 新手教程</button>
       <small><kbd>Esc</kbd> 返回游戏</small>
     </section>
     <section data-view="settings" class="pause-settings" hidden>
       <div class="pause-actions"><button type="button" data-back>返回</button><button type="button" data-reset>恢复默认</button></div>
+      <section aria-label="显示" class="pause-section pause-display">
+        <h2><span aria-hidden="true">显示</span> 界面与全屏</h2>
+        <label>界面字号 <select data-ui-scale><option value="100">自动</option><option value="115">大 · 115%</option><option value="130">更大 · 130%</option><option value="150">最大 · 150%</option></select></label>
+        <button type="button" data-fullscreen-toggle>切换全屏 / 窗口（F11）</button>
+      </section>
       <section aria-label="音量" class="pause-section">
         <h2><span aria-hidden="true">01</span> 音量</h2>
         <label>总音量 <input type="range" min="0" max="100" step="1" data-volume="master"><output></output></label>
@@ -744,8 +863,16 @@ body.black-hole-film #view { outline:none; }
         <p>点按当前键位，再按下新键。数字键留给操作菜单。</p>
         <div data-key-list class="pause-key-list"></div>
       </section>
-      <p role="status" class="pause-status" aria-live="polite"></p>
     </section>
+    <section data-view="return" hidden aria-label="确认返回主菜单">
+      <h2>返回主菜单？</h2>
+      <p>当前飞行或联机连接将结束。已保存的探索记录会保留。</p>
+      <div class="pause-actions">
+        <button type="button" data-stay>取消</button>
+        <button type="button" data-confirm-title>确认返回主菜单</button>
+      </div>
+    </section>
+    <p role="status" class="pause-status" aria-live="polite"></p>
   </dialog>
   <dialog id="black-hole-optical-dialog" aria-labelledby="black-hole-optical-title">
     <header class="black-hole-optical-top">

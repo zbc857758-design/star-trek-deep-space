@@ -93,7 +93,8 @@ vec4 emit(float r,float az,float l,float lapse,float inclinationFactor,int order
   float shifted=red*red*red;
   float flux=5.2*pow(feeding,.54)*edge*radial*streak*(cinema?mix(1.,shifted,.43):shifted)*(order==0?1.:.81);
   vec3 colour=vec3(1.03,mix(.37,.96,warm),mix(.083,.86,warm));
-  if(cinema)colour=mix(colour,vec3(1.08,.89,.67),.54);
+  // A neutral hot ridge remains possible, but avoid tinting the entire disk ivory.
+  if(cinema)colour=mix(colour,vec3(1.08,.89,.67),.17);
   return vec4(colour*flux,alpha);
 }
 vec3 opticalRay(vec2 screen) {
@@ -195,20 +196,44 @@ vec3 resolveDiskEdge(vec3 base){
   vec3 taps=.5*(light(uv-stepUV)+light(uv+stepUV));
   return mix(base,taps,.76*smoothstep(.085,.29,strength));
 }
+float peakOf(vec3 value){return max(value.r,max(value.g,value.b));}
+vec3 filmic(vec3 c){return clamp(c*(2.51*c+.03)/(c*(2.43*c+.59)+.14),0.,1.);}
+vec3 cinemaShoulder(vec3 c){
+  float peak=peakOf(c);
+  if(peak<=.18)return filmic(c); // Keep the unlensed world sky's transfer identical.
+  float shoulder=1.+.46*(peak-.18);
+  vec3 rolled=c/shoulder;
+  vec3 ratio=rolled/max(peakOf(rolled),1e-5);
+  // Retain hue in bright filaments instead of pushing every channel independently to white.
+  return mix(filmic(rolled),ratio*filmic(vec3(peakOf(rolled))),
+    .57*smoothstep(.18,1.65,peak));
+}
 void main(){
   vec3 c=light(uv), bloom=vec3(0.);
   if(edgeResolve)c=resolveDiskEdge(c);
   vec2 origin=.5+.5*vec2(rayDirection(2.*uv.x-1.,densityX),rayDirection(2.*uv.y-1.,densityY));
-  for(int i=0;i<8;i++){
-    float angle=float(i)*.78539816;
-    vec2 d=vec2(cos(angle),sin(angle))*px;
-    bloom+=.019*highlights(address(origin+2.*d))+.013*highlights(address(origin+6.*d))+.008*highlights(address(origin+13.*d));
-    if(cinema) {
-      vec2 wide=vec2(cos(angle)*1.75,sin(angle))*vec2(.012,.020);
-      bloom+=.027*highlights(address(origin+wide))+.011*highlights(address(origin+2.3*wide));
+  if(cinema){
+    // Staggered circular quadrature approximates a smooth optical point-spread
+    // function without copying the disk into eight isolated screen-space spokes.
+    for(int i=0;i<12;i++){
+      float angle=(float(i)+.5)*.523598776;
+      vec2 d=vec2(cos(angle),sin(angle));
+      vec2 outer=vec2(cos(angle+.261799388),sin(angle+.261799388));
+      vec2 filmRadius=vec2(px.x/px.y,.999)*.008;
+      bloom+=.010*highlights(address(origin+2.*d*px));
+      bloom+=.006*highlights(address(origin+6.*outer*px));
+      bloom+=.004*highlights(address(origin+filmRadius*d));
+    }
+    // The foreground accretion disk can legitimately cross the shadow. Dim only
+    // synthetic halo in dark pixels; don't mask or recolor traced foreground rays.
+    bloom*=mix(.045,1.,smoothstep(.014,.15,peakOf(c)));
+  }else {
+    for(int i=0;i<8;i++){
+      float angle=float(i)*.78539816;
+      vec2 d=vec2(cos(angle),sin(angle))*px;
+      bloom+=.019*highlights(address(origin+2.*d))+.013*highlights(address(origin+6.*d))+.008*highlights(address(origin+13.*d));
     }
   }
-  c=(c+bloom)*(cinema?1.42:1.);
-  vec3 map=clamp(c*(2.51*c+.03)/(c*(2.43*c+.59)+.14),0.,1.);
+  vec3 map=cinema?cinemaShoulder((c+bloom)*1.42):filmic(c+bloom);
   outputColor=vec4(srgb(map),1.);
 }`;

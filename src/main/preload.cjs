@@ -6,7 +6,8 @@ contextBridge.exposeInMainWorld('shipAPI', {
   updateEnable: auto => ipcRenderer.invoke('updates:enable', auto),
   updateCheck: mode => ipcRenderer.invoke('updates:check', mode),
   updateOpenRelease: () => ipcRenderer.invoke('updates:open-release'),
-  explorationOpen: () => ipcRenderer.invoke('exploration:open'),
+  leaveFlight: () => ipcRenderer.invoke('flight:leave'),
+  explorationOpen: mode => ipcRenderer.invoke('exploration:open',mode),
   explorationCommand: (action, p) => ipcRenderer.invoke('exploration:command', action, p),
   lanConfigure: options => ipcRenderer.invoke('lan:configure', options),
   lanEnabled: () => ipcRenderer.invoke('lan:enabled'),
@@ -31,6 +32,7 @@ contextBridge.exposeInMainWorld('shipAPI', {
   deleteShip: (payload) => ipcRenderer.invoke('ships:delete-ship', payload || {}),
   openShipsFolder: () => ipcRenderer.invoke('ships:open-folder'),
   getShipsDir: () => ipcRenderer.invoke('ships:dir'),
+  toggleFullscreen: () => ipcRenderer.invoke('window:fullscreen'),
   closeWindow: () => ipcRenderer.invoke('window:close'),
   focusWindow: () => ipcRenderer.invoke('window:focus'),
 });

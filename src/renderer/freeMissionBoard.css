@@ -1,0 +1,40 @@
+.free-mission-board {
+  position: fixed;
+  z-index: 10;
+  inset: auto 1em 1em auto;
+  width: min(48em, calc(100vw - 2em));
+  max-height: min(80vh, calc(100vh - 4em));
+  box-sizing: border-box;
+  overflow: auto;
+  padding: .9em 1em;
+  border: 1px solid var(--deck-accent, #8cc8eb);
+  border-radius: .85em;
+  background: #0c1e30;
+  color: #e8f4ff;
+  box-shadow: 0 .7em 1.8em #040911a0;
+  font-size: var(--hud-font, clamp(14px, 1vw, 22px));
+  line-height: 1.5;
+  container: mission-board / inline-size;
+}
+.free-mission-board[hidden], .free-mission-board [hidden] { display: none!important; }
+.free-board-heading { display: flex; justify-content: space-between; align-items: center; gap: 1em; }
+.free-board-heading h2, .free-board-details h3 { margin: 0; }
+.free-board-intro, .free-board-empty { color: #c8e2f6; }
+.free-board-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: .7em; align-items: start; }
+.free-board-list { margin: 0; padding: 0; list-style: none; display: grid; gap: .35em; }
+.free-board-details { padding: .6em .75em; border: 1px solid #3d6280; border-radius: .5em; overflow-wrap: anywhere; }
+.free-board-status { color: #a8d5ef; font-size: .9em; }
+.free-board-details .free-board-status { margin: .3em 0; }
+.free-board-description { white-space: pre-wrap; margin: .4em 0 .7em; }
+.free-board-button { font: inherit; padding: .4em .65em; border: 1px solid #627f99; border-radius: .35em; background: #172f47; color: inherit; cursor: pointer; }
+.free-board-pick { width: 100%; text-align: left; overflow-wrap: anywhere; }
+.free-board-pick .free-board-status { display: block; }
+.free-board-pick[aria-pressed="true"] { border-color: #a5e8e5; background: #1d4650; }
+.free-board-accept { background: #1f4958; border-color: #92d3df; }
+.free-board-button:focus-visible { outline: 2px solid #a8edff; outline-offset: 2px; }
+.free-board-button:disabled { opacity: .55; cursor: default; }
+.free-board-notice { margin: .55em 0 0; color: #ffe4a2; }
+.free-board-notice:empty { margin: 0; }
+@container mission-board (min-width: 36em) {
+  .free-board-layout { grid-template-columns: minmax(11em, 1fr) minmax(15em, 1.4fr); }
+}

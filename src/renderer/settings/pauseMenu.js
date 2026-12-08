@@ -1,7 +1,7 @@
 import { ACTIONS, eventKey, keyLabel } from './preferences.js';
 
 export class PauseMenu {
-  constructor({ dialog, canPause, preferences, onPause, onVolume, onTutorial }) {
+  constructor({ dialog, canPause, preferences, onPause, onVolume, onTutorial, onTitle }) {
     this.dialog = dialog;
     this.canPause = canPause;
     this.preferences = preferences;
@@ -13,6 +13,11 @@ export class PauseMenu {
     this.resumeButton = dialog.querySelector('[data-resume]');
     this.settingsButton = dialog.querySelector('[data-settings]');
     this.backButton = dialog.querySelector('[data-back]');
+    this.returnView = dialog.querySelector('[data-view=return]');
+    this.titleButton = dialog.querySelector('[data-title]');
+    this.stayButton = dialog.querySelector('[data-stay]');
+    this.confirmTitleButton = dialog.querySelector('[data-confirm-title]');
+    this.leaving = false;
     this.status = dialog.querySelector('[role=status]');
     this.keyRows = new Map();
     for (const [id, label] of ACTIONS) {
@@ -45,6 +50,26 @@ export class PauseMenu {
       dialog.close();
       onTutorial?.();
     });
+    this.titleButton?.addEventListener('click', () => {
+      this.home.hidden = true;
+      this.settings.hidden = true;
+      this.returnView.hidden = false;
+      this.status.textContent = '';
+      this.stayButton.focus();
+    });
+    this.stayButton?.addEventListener('click', () => this.backFromTitle());
+    this.confirmTitleButton?.addEventListener('click', async () => {
+      if (this.leaving) return;
+      this.leaving = true;
+      this.confirmTitleButton.disabled = this.stayButton.disabled = true;
+      try { await onTitle(); }
+      catch (error) {
+        this.leaving = false;
+        this.confirmTitleButton.disabled = this.stayButton.disabled = false;
+        this.status.textContent = error.message || '未能返回主菜单，请重试。';
+        this.stayButton.focus();
+      }
+    });
     this.settingsButton.addEventListener('click', () => this.showSettings(true));
     this.backButton.addEventListener('click', () => this.showSettings(false));
     dialog.querySelector('[data-reset]').addEventListener('click', () => {
@@ -71,6 +96,7 @@ export class PauseMenu {
     this.binding = null;
     this.home.hidden = value;
     this.settings.hidden = !value;
+    if (this.returnView) this.returnView.hidden = true;
     this.status.textContent = '';
     if (value) { this.drawKeys(); this.drawVolumes(); }
     if (moveFocus) (value ? this.backButton : this.settingsButton).focus();
@@ -89,8 +115,15 @@ export class PauseMenu {
       slider.parentElement.querySelector('output').textContent = percent + '%';
     }
   }
+  backFromTitle() {
+    this.showSettings(false, false);
+    this.titleButton.focus();
+  }
   escape() {
-    if (this.binding) {
+    if (this.leaving) return;
+    if (this.returnView && !this.returnView.hidden) {
+      this.backFromTitle();
+    } else if (this.binding) {
       this.binding = null;
       this.drawKeys();
       this.status.textContent = '已取消改键。';

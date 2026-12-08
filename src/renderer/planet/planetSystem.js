@@ -11,6 +11,7 @@ import {
 import { selectChunks } from '../../shared/planet/lod.js';
 import { chunkKey } from '../../shared/planet/cubesphere.js';
 import { SUN_DIR } from '../../shared/planet/constants.js';
+import { BUNDLED_MEDIA } from '../../shared/distributionMedia.js';
 import { CONFIG } from '../../shared/config.js';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import { texture, uv, attribute } from 'three/tsl';
@@ -187,7 +188,7 @@ export class PlanetSystem {
     }
     // 云层只在 profile 声明了 clouds 的天体上创建一次（地球）
     const cc = this.profile.clouds;
-    if (cc && !this.cloudsDone && !location.search.includes('nocloud')) {
+    if (BUNDLED_MEDIA && cc && !this.cloudsDone && !location.search.includes('nocloud')) {
       this.cloudsDone = true;
       try {
         const tex = await loadCloudTexture(cc.texture);
@@ -251,7 +252,8 @@ export class PlanetSystem {
 
   /** 加载全球地图 + 无缝细节 + 法线（路径来自 profile；无贴图的天体直接用顶点色） */
   async loadTextures() {
-    const cfg = this.profile.textures;
+    const source = this.profile.textures;
+    const cfg = BUNDLED_MEDIA ? source : (source?.procedural ? {procedural:source.procedural} : null);
     if (!cfg) {
       // 无贴图的天体（月球等）：用节点材质 + 顶点色，保证与地球走同一条光照路径
       const mat = new MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, side: DoubleSide });

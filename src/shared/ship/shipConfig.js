@@ -11,16 +11,17 @@
 //   +Z = 船头，+Y = 舰体上方，原点 = 模型包围盒中心。
 //   游戏与编辑器都会把模型按 length_m 缩放到这个坐标系后再对齐标记点。
 
+import { BUNDLED_MEDIA } from '../distributionMedia.js';
 import { defaultOrbitKm } from '../scenario/scenario.js';
 
 export const SHIP_SCHEMA_VERSION = 1;
 
-export const DEFAULT_AUDIO_URLS = {
+export const DEFAULT_AUDIO_URLS = BUNDLED_MEDIA ? {
   phaser: 'app://bundle/assets/audio/PhaserFire.mp3',
   torpedoLaunch: 'app://bundle/assets/audio/TorpedoLaunch.mp3',
   torpedoHit: 'app://bundle/assets/audio/TorpedoHit.mp3',
   pulse: 'app://bundle/assets/audio/PulseCannon.wav',
-};
+} : {};
 
 export const DEFAULT_AUDIO_VOLUMES = {
   phaser: 0.4,
@@ -291,7 +292,7 @@ const warnedAudio = new Set();
 export function resolveShipAudioUrl(def, key, onWarn) {
   const raw = def.audio?.[key];
   if (!raw) {
-    if (!warnedAudio.has(key)) {
+    if (DEFAULT_AUDIO_URLS[key] && !warnedAudio.has(key)) {
       warnedAudio.add(key);
       onWarn?.(`AUDIO_FALLBACK ${key} -> 默认资源`);
     }

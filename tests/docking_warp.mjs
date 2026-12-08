@@ -19,6 +19,8 @@ function setup({ busy, docked = false, pending = false, active = false } = {}) {
     abortEngage: () => effects.push('abort'),
   };
   const ctx = { env, warpFx, explorationBusy: false, warpPending: pending, docking: { busy, isDocked: docked },
+    explorationSite:()=>null, setTimeScale(){},
+    planSelectedWarp() { ctx.nav.course = { result:{ alreadyThere:false } }; return true; },
     nav: { state: 'idle', target: 'moon' }, CONFIG: { warp: {} }, combat: { lock: { name: 'target' }, flashNacelles() {}, cancelNacelles() {} },
     autopilot: { startWarpIntercept: () => { effects.push('intercept'); return true; } },
     opsMenu: { render() {} }, refreshWarpUi() {}, updateStarStatus() {}, buildStarMap() {},
