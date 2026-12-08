@@ -41,7 +41,7 @@ const horizAngleDeg = (a, b) => {
 const angleDeg = (a, b) => Math.acos(Math.max(-1, Math.min(1, a.dot(b)))) * 180 / Math.PI;
 
 // ---------------------------------------------------------------- A1 模型
-{
+if (fs.existsSync(GLB) || process.env.GLB_PATH) {
   const { points, bbox, vertexCount } = loadGlbPoints(GLB, { sampleStride: 5 });
   const size = [bbox.max[0] - bbox.min[0], bbox.max[1] - bbox.min[1], bbox.max[2] - bbox.min[2]];
   const longest = Math.max(...size);
@@ -59,6 +59,9 @@ const angleDeg = (a, b) => Math.acos(Math.max(-1, Math.min(1, a.dot(b)))) * 180 
     `noseAxis=${nose.axis} conf=${nose.confidence.toFixed(3)} localNose·+Z=${dotZ.toFixed(6)} ` +
     `代理=${CONFIG.ship.colliders.length} 个 越界=${overflow.toFixed(2)} m`);
   raw.A1 = { scaled, scale, nose: nose.axis, overflow };
+} else {
+  console.log('SKIP  A1  无舰模发行版不附原模型，保留飞行与相机验收。');
+  raw.A1 = { skipped: 'no bundled GLB fixture' };
 }
 
 // ---------------------------------------------------------------- 姿态惯性参考模型

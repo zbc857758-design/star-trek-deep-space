@@ -305,6 +305,17 @@ const preferences = new GamePreferences(preferenceStorage);
 const shipAudio = new ShipAudio(CONFIG.audio);
 shipAudio.setVolumes(preferences.volumes);
 shipAudio.init();
+// Unlock sound on title/menu interaction as well as the flight canvas.
+function unlockShipAudio(e) {
+  if (!e.isTrusted) return;
+  shipAudio.resume();
+  if (shipAudio.ctx?.state==='running') {
+    window.removeEventListener('pointerdown',unlockShipAudio,true);
+    window.removeEventListener('keydown',unlockShipAudio,true);
+  }
+}
+window.addEventListener('pointerdown',unlockShipAudio,true);
+window.addEventListener('keydown',unlockShipAudio,true);
 const warpFx = new WarpFx({ scene, camera, shipRoot, cfg: CONFIG.warpFx });
 window.__warpFx = warpFx;
 // 调试/演示用：按 key 查询太阳系天体（真实游戏坐标 + 半径）
@@ -4867,10 +4878,10 @@ function frame(now) {
     if (warpFx.beginExit()) shipAudio.play('warpExit');
   }
   warpFx.update(raw, warpSpeed(env.warpActive ? env.warpFactor : 0), camWorld);
-  shipAudio.setLoop('engine', warpFx.warpVisual);
+  shipAudio.setLoop('engine', warpFx.warpVisual || env.impulseActive);
   shipAudio.setLoop('rcs', !env.warpActive
     && (pitchDir !== 0 || rollDir !== 0 || yawDir !== 0
-      || env.rcsInput[0] !== 0 || env.rcsInput[1] !== 0));
+      || env.rcsInput.some(v=>v!==0) || (env.rcsGear!==null && env.rcsGear!==0)));
 
   frames++;
   fpsT += raw;

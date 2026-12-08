@@ -1,6 +1,18 @@
 // 曲速音效层（纯 2D、不做距离衰减）：进入/退出一次性音 + 引擎巡航 / RCS 循环音
 // 淡入淡出全部用 GainNode 包络实现，避免爆音；循环音重复调用 setLoop(true) 不会重启。
 import { CONFIG } from '../../shared/config.js';
+import { SOUND_LENGTHS, synthesizedBuffer } from './proceduralSound.js';
+
+const GENERIC=['engine','rcs','warpEngage','warpExit','opsButton','shieldDown','shipExplode'];
+const EFFECTS=new Set(['opsButton','shieldDown','shipExplode']);
+
+export function localAudioUrl(value) {
+  try {
+    const url=new URL(value);
+    return url.protocol==='app:' && url.host==='bundle' && !url.username && !url.password
+      && /^\/(ships|assets\/audio)\//.test(url.pathname);
+  } catch { return false; }
+}
 
 export class ShipAudio {
   constructor(cfg = CONFIG.audio) {
@@ -17,6 +29,9 @@ export class ShipAudio {
     this.phaserSrc = null;
     this.torpedoSrc = null;
     this.pulseSrc = null;
+    this._proceduralCombat = new Map();
+    this._pulseOptions = {};
+    this._combatGeneration = 0;
     this.ready = false;
     this._warned = new Set();
   }
@@ -47,12 +62,11 @@ export class ShipAudio {
       console.warn('AUDIO_CTX_FAIL ' + (e?.message || e));
       return;
     }
-    const entries = Object.entries(this.cfg.sources || {});
+    for (const name of GENERIC) this.buffers.set(name,synthesizedBuffer(this.ctx,name));
+    const entries = Object.entries(this.cfg.sources || {}).filter(([,url])=>localAudioUrl(url));
     await Promise.all(entries.map(async ([name, url]) => {
       try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const buf = await this.ctx.decodeAudioData(await res.arrayBuffer());
+        const buf = await this._loadUrl(url);
         this.buffers.set(name, buf);
       } catch (e) {
         console.warn('AUDIO_LOAD_FAIL ' + name + ' :: ' + (e?.message || e));
@@ -84,24 +98,25 @@ export class ShipAudio {
 
   /** 一次性音效（进入/退出）：淡入后自然播完，不截断；可覆盖音量/起音时间 */
   play(name, volOverride = null, fadeOverride = null) {
-    if (!this.ctx || !this.buffers.has(name)) return;
+    if (this.paused || !this.ctx || !this.buffers.has(name)) return;
     this.resume();
     const buf = this.buffers.get(name);
     const vol = volOverride ?? this.cfg.volume?.[name] ?? 0.8;
-    const fade = fadeOverride ?? this.cfg.fade?.oneShotIn_s ?? 0.12;
+    const fade = fadeOverride ?? (name==='opsButton' ? .014 : this.cfg.fade?.oneShotIn_s ?? 0.12);
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const g = this.ctx.createGain();
     const t0 = this.ctx.currentTime;
     g.gain.setValueAtTime(0, t0);
     g.gain.linearRampToValueAtTime(vol, t0 + fade);
-    src.connect(g).connect(this.buses[name === 'opsButton' ? 'effects' : 'flight']);
+    src.connect(g).connect(this.buses[EFFECTS.has(name) ? 'effects' : 'flight']);
     src.start(t0);
     src.onended = () => { try { g.disconnect(); } catch { /* 已断开 */ } };
   }
 
   /** 循环音（engine / rcs）：同一时刻只有一条，重复 on 不重启 */
   setLoop(name, on) {
+    if (on && this.paused) return;
     if (!this.ctx || !this.buffers.has(name)) return;
     const cur = this.loops.get(name);
     if (on) {
@@ -124,6 +139,7 @@ export class ShipAudio {
       g.gain.linearRampToValueAtTime(vol, t0 + (this.cfg.fade?.loopIn_s ?? 0.3));
       src.connect(g).connect(this.buses.flight);
       src.start(t0);
+      src.onended=()=>{try {src.disconnect();g.disconnect();} catch { /* already disconnected */ }};
       this.loops.set(name, { src, gain: g, on: true });
     } else if (cur?.on) {
       cur.on = false;
@@ -153,39 +169,52 @@ export class ShipAudio {
 
   async _loadUrl(url) {
     if (this._urlCache.has(url)) return this._urlCache.get(url);
-    const res = await fetch(url);
+    if (!localAudioUrl(url)) throw new Error('Only local game audio can be opened');
+    const res = await fetch(url,{redirect:'error'});
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const buf = await this.ctx.decodeAudioData(await res.arrayBuffer());
     this._urlCache.set(url, buf);
     return buf;
   }
 
-  /** 按飞船配置预载武器音效；失败/为空时静默回退，但只提示一次 */
+  /** Prefer locally imported clips. Missing/invalid paths fall back to original synthesis. */
   async prepareCombat(def, resolveUrl) {
     if (!this.ctx) return;
-    const keys = ['phaser', 'torpedoLaunch', 'torpedoHit', 'pulse'];
-    await Promise.all(keys.map(async (key) => {
-      const url = resolveUrl(def, key, (msg) => this._warnOnce(key, msg));
-      if (!url) { this.combat.delete(key); return; }
+    const gen=++this._combatGeneration;
+    const keys=['phaser','torpedoLaunch','torpedoHit','pulse'];
+    this.combat.clear();
+    this._proceduralCombat.delete('pulse');
+    this._pulseOptions={duration:def.pulse?.duration_s,interval:def.pulse?.interval_s};
+    await Promise.all(keys.map(async key=>{
+      const url=resolveUrl(def,key,msg=>this._warnOnce(key,msg));
+      if(!localAudioUrl(url))return;
       try {
-        const buf = await this._loadUrl(url);
-        this.combat.set(key, buf);
-        console.log('COMBAT_AUDIO ' + key + ' ' + buf.duration.toFixed(3) + 's');
-      } catch (e) {
-        this.combat.set(key, null);
-        this._warnOnce('fail:' + key, `AUDIO_COMBAT_FAIL ${key} :: ${e?.message || e}（使用兜底时长）`);
+        const buf=await this._loadUrl(url);
+        if(gen===this._combatGeneration)this.combat.set(key,buf);
+      } catch {
+        this._warnOnce('fail:'+key,'AUDIO_LOCAL_FALLBACK '+key);
       }
     }));
   }
 
+  _combatBuffer(name) {
+    if(!this.ctx)return null;
+    const custom=this.combat.get(name);
+    if(custom)return custom;
+    if(!this._proceduralCombat.has(name)){
+      this._proceduralCombat.set(name,synthesizedBuffer(this.ctx,name,name==='pulse'?this._pulseOptions:undefined));
+    }
+    return this._proceduralCombat.get(name);
+  }
+
   /** 相位炮光束时长 = 音效长度；没有音效时 6 秒 */
   phaserDuration() {
-    return this.combat.get('phaser')?.duration ?? 6;
+    return this.combat.get('phaser')?.duration ?? SOUND_LENGTHS.phaser;
   }
 
   /** 开始相位炮音效（播放/停止方式，和光束严格同长） */
   startPhaser() {
-    const buf = this.combat.get('phaser');
+    const buf = this.paused ? null : this._combatBuffer('phaser');
     if (!this.ctx || !buf) return this.phaserDuration();
     this.resume();
     this.stopPhaser();
@@ -221,7 +250,7 @@ export class ShipAudio {
 
   /** 开始脉冲炮音效（整轮播放，返回音效时长；无音效返回 0） */
   startPulse() {
-    const buf = this.combat.get('pulse');
+    const buf = this.paused ? null : this._combatBuffer('pulse');
     if (!this.ctx || !buf) return 0;
     this.resume();
     this.stopPulse();
@@ -234,7 +263,7 @@ export class ShipAudio {
     src.connect(g).connect(this.buses.effects);
     src.start(t0);
     this.pulseSrc = { src, gain: g };
-    return buf.duration;
+    return this.pulseDuration();
   }
 
   stopPulse() {
@@ -252,7 +281,7 @@ export class ShipAudio {
 
   /** 鱼雷发射：同一个音源复用，新一发打断上一发；音量 2.4 */
   playTorpedoLaunch() {
-    const buf = this.combat.get('torpedoLaunch');
+    const buf = this.paused ? null : this._combatBuffer('torpedoLaunch');
     if (!this.ctx || !buf) return;
     this.resume();
     if (this.torpedoSrc) {
@@ -274,7 +303,7 @@ export class ShipAudio {
 
   /** 鱼雷命中：一次性播放，允许叠加 */
   playTorpedoHit() {
-    const buf = this.combat.get('torpedoHit');
+    const buf = this.paused ? null : this._combatBuffer('torpedoHit');
     if (!this.ctx || !buf) return;
     this.resume();
     const t0 = this.ctx.currentTime;
