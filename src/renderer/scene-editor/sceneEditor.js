@@ -310,16 +310,16 @@ function dockingPortsOf(id) {
   return Array.isArray(def.dockingPorts) ? def.dockingPorts : [];
 }
 /** 防止 A 停靠 B、B 又停靠 A 的循环 */
-function wouldDockCycle(inst, targetId) {
+function wouldDockCycle(inst, targetId, findInstance = instanceById) {
   const seen = new Set([inst.id]);
-  let cur = instanceById(targetId);
+  let cur = findInstance(targetId);
   let guard = 0;
   while (cur && guard++ < 64) {
     if (seen.has(cur.id)) return true;
     seen.add(cur.id);
     const nextId = cur.dockedTo?.targetId;
     if (!nextId) return false;
-    cur = instanceById(nextId);
+    cur = findInstance(nextId);
   }
   return false;
 }
@@ -1064,16 +1064,19 @@ function setPlacement(inst, mode) {
 }
 
 // ---------------------------------------------------------------- 保存 / 删除
-function validate() {
-  const all = [...state.instances, ...(state.draft ? [state.draft] : [])];
+let sceneIoBusy = false;
+
+function validate(all) {
+  const byId = new Map(all.map((s) => [s.id, s]));
+  if (byId.size !== all.length) return '场景内有重复的单位 ID';
   for (const inst of all) {
     if (!/^[a-z0-9][a-z0-9-_]{0,63}$/i.test(String(inst.id ?? ''))) {
       return `非法单位 ID：${inst.id}`;
     }
     if (inst.dockedTo) {
-      const target = all.find((s) => s.id === inst.dockedTo.targetId);
+      const target = byId.get(inst.dockedTo.targetId);
       if (!target) return `${inst.shortName ?? inst.id} 的对接目标不存在`;
-      if (wouldDockCycle(inst, target.id)) return `${inst.shortName ?? inst.id} 的对接关系出现循环`;
+      if (wouldDockCycle(inst, target.id, (id) => byId.get(id))) return `${inst.shortName ?? inst.id} 的对接关系出现循环`;
     }
     if (inst.placement === 'patrol' && kindOf(inst) === 'station') {
       return `${inst.shortName ?? inst.id} 是空间站，不能设置巡逻航线`;
@@ -1085,56 +1088,84 @@ function validate() {
   return null;
 }
 
-async function saveScene() {
-  if (state.draft) {
-    const inst = state.draft;
-    if (!inst.name) inst.name = inst.shortName = inst.id;
-    if (!inst.shortName) inst.shortName = inst.name;
-    state.instances.push(inst);
+async function withSceneIo(task) {
+  if (sceneIoBusy) return;
+  sceneIoBusy = true;
+  // 等待写入/重新载入时不接收新的编辑，否则刷新可能丢掉这段期间的修改。
+  const app = $('app');
+  app.inert = true;
+  try {
+    return await task();
+  } finally {
+    app.inert = false;
+    sceneIoBusy = false;
   }
-  const err = validate();
+}
+
+async function persistScene(instances, { selectedId, draft = null }) {
+  const err = validate(instances);
   if (err) {
     setStatus(err, 'err');
-    if (state.draft) state.instances.pop();
     return;
   }
-  const r = await window.shipAPI?.saveScene?.({ instances: state.instances, worldId: state.world?.id });
+  setStatus('正在保存场景…');
+  let r;
+  try {
+    r = await window.shipAPI?.saveScene?.({ instances, worldId: state.world?.id });
+  } catch (error) {
+    r = { ok: false, error: error?.message };
+  }
   if (!r?.ok) {
     setStatus('保存失败：' + (r?.error || '未知错误'), 'err');
     return;
   }
-  state.selectedId = state.draft?.id ?? state.selectedId;
-  state.draft = null;
-  state.dirty = false;
-  state.world = r.world ?? state.world;
-  setStatus(`已保存 ${r.count} 个单位 → 「${state.world?.name ?? '默认'}」`, 'ok');
-  await load({ keepSelection: true });
+  Object.assign(state, { instances, selectedId, draft, dirty: Boolean(draft), world: r.world ?? state.world });
+  const saved = `已保存 ${r.count} 个单位 → 「${state.world?.name ?? '默认'}」`;
+  let refreshed = false;
+  try {
+    refreshed = await load({ keepSelection: true, expectedWorldId: state.world?.id });
+  } catch {
+    // IPC 写入已成功；保留已保存的副本并报告刷新失败。
+  }
+  state.draft = draft;
+  state.dirty = Boolean(draft);
+  if (draft || !refreshed) renderAll();
+  setStatus(refreshed ? saved + (draft ? ' · 新单位草稿未保存' : '') : saved + ' · 刷新失败，请重新载入', refreshed ? 'ok' : 'err');
+}
+
+async function saveScene() {
+  return withSceneIo(() => {
+    const instances = structuredClone(state.instances);
+    const inst = state.draft && structuredClone(state.draft);
+    if (inst) {
+      if (!inst.name) inst.name = inst.shortName = inst.id;
+      if (!inst.shortName) inst.shortName = inst.name;
+      instances.push(inst);
+    }
+    return persistScene(instances, { selectedId: inst?.id ?? state.selectedId });
+  });
 }
 
 /** 删除一个场景单位（条目底部/右侧/顶栏共用）；其余单位保留在场景内 */
 async function deleteInstance(id) {
+  if (sceneIoBusy) return;
   const inst = state.instances.find((s) => s.id === id);
   if (!inst) return;
   if (!confirm(`从场景中删除「${inst.shortName ?? inst.name}」？\n只会删除 index.json 里的这条部署记录，不会删除飞船类文件夹；其他单位保留。`)) return;
-  // 删除只针对已有单位：未保存的新建草稿先搁置，避免被顺带写入场景
-  const pendingDraft = state.draft;
-  state.draft = null;
-  state.instances = state.instances.filter((s) => s.id !== id);
-  // 被删单位若是停靠母舰：子舰解除对接后继续留在场景里
-  for (const s of state.instances) {
-    if (s.dockedTo?.targetId === id) {
-      delete s.dockedTo;
-      ensurePlacement(s);
+  return withSceneIo(() => {
+    // 不把未保存的新单位顺带写入场景；保存失败时也不改变已有对接关系。
+    const instances = structuredClone(state.instances.filter((s) => s.id !== id));
+    for (const s of instances) {
+      if (s.dockedTo?.targetId === id) {
+        delete s.dockedTo;
+        ensurePlacement(s);
+      }
     }
-  }
-  if (state.selectedId === id) state.selectedId = null;
-  renderAll();
-  await saveScene();
-  if (pendingDraft) {
-    state.draft = pendingDraft;
-    renderAll();
-    markDirty();
-  }
+    return persistScene(instances, {
+      selectedId: state.selectedId === id ? null : state.selectedId,
+      draft: state.draft,
+    });
+  });
 }
 
 async function deleteSelected() {
@@ -1143,6 +1174,7 @@ async function deleteSelected() {
 
 /** 顶栏/Delete 键共用：有草稿则丢弃草稿，否则删除选中实例 */
 function deleteCurrent() {
+  if (sceneIoBusy) return;
   if (state.draft) {
     state.draft = null;
     state.selectedId = null;
@@ -1332,16 +1364,22 @@ $('btn-overview')?.addEventListener('click', () => {
 });
 
 // ---------------------------------------------------------------- 载入 / 全局
-async function load({ keepSelection = false } = {}) {
+async function load({ keepSelection = false, expectedWorldId } = {}) {
   if (!window.shipAPI?.loadScene) {
     setStatus('只能在 Electron 桌面版中编辑场景', 'err');
     return;
   }
-  const r = await window.shipAPI.loadScene();
+  let r;
+  try {
+    r = await window.shipAPI.loadScene();
+  } catch (error) {
+    r = { ok: false, error: error?.message };
+  }
   if (!r?.ok) {
     setStatus('读取场景失败：' + (r?.error || '未知错误'), 'err');
     return;
   }
+  if (expectedWorldId && r.world?.id !== expectedWorldId) return false;
   const keepId = keepSelection ? state.selectedId : null;
   state.dir = r.dir;
   state.world = r.world ?? null;
@@ -1370,6 +1408,7 @@ async function load({ keepSelection = false } = {}) {
   renderAll();
   setStatus(`已读取 ${state.instances.length} 个场景单位 · ${state.dir}`, 'ok');
   setHint('左键拖动旋转视角，滚轮缩放；双击星球聚焦。');
+  return true;
 }
 
 function renderAll() {
@@ -1392,8 +1431,9 @@ window.addEventListener('resize', resize);
 
 $('btn-save')?.addEventListener('click', () => saveScene());
 $('btn-reload')?.addEventListener('click', async () => {
+  if (sceneIoBusy) return;
   if (state.dirty && !confirm('有未保存的修改，重新载入会丢失。继续？')) return;
-  await load();
+  await withSceneIo(() => load());
 });
 $('btn-close')?.addEventListener('click', () => window.shipAPI?.closeWindow?.());
 
@@ -1421,7 +1461,7 @@ function loop() {
 updateCamera();
 resize();
 loop();
-load();
+withSceneIo(() => load());
 
 // 测试/调试入口（不影响正常编辑）
 window.__sceneEditor = {

@@ -93,6 +93,7 @@ const state = {
   classId: null,
   def: null,
   rawInstances: [],
+  instancesWorldId: null,
   instanceIdx: -1,
   modelGroup: null,
   pickMeshes: [],
@@ -263,6 +264,7 @@ async function openClass(classId) {
     state.classId = classId;
     state.def = normalizeShipDef({ ...r.classDef, id: classId, classId });
     state.rawInstances = r.instances || [];
+    state.instancesWorldId = r.world?.id ?? null;
     state.instanceIdx = 0;
     state.selected = null;
     state.audioSources = {};
@@ -1850,7 +1852,7 @@ async function saveCurrentInstance() {
   if (Object.keys(ov).length) next.overrides = ov;
   else next.overrides = null;
 
-  const r = await API.saveInstance(next);
+  const r = await API.saveInstance(next, state.instancesWorldId);
   if (!r?.ok) { setStatus('保存实例失败：' + (r?.error || '未知错误'), false); return; }
   state.rawInstances[state.instanceIdx] = r.instance;
   renderInstanceSelect();
@@ -1869,7 +1871,7 @@ async function createInstance() {
     playable: true,
     orbit: { alt_m: 1200000 + state.rawInstances.length * 700000, inc_deg: 28, node_deg: 20, phase: 0.6 },
   };
-  const r = await API.saveInstance(inst);
+  const r = await API.saveInstance(inst, state.instancesWorldId);
   if (!r?.ok) { setStatus('新建实例失败：' + (r?.error || ''), false); return; }
   state.rawInstances.push(r.instance);
   state.instanceIdx = state.rawInstances.length - 1;
@@ -1884,7 +1886,7 @@ async function deleteInstance() {
   if (!inst) return;
   if (!API?.deleteInstance) { setStatus('浏览器模式无法删除实例', false); return; }
   if (!confirm(`删除实例 ${inst.name ?? inst.id}？（不会删除类文件夹/模型）`)) return;
-  const r = await API.deleteInstance(inst.id);
+  const r = await API.deleteInstance(inst.id, state.instancesWorldId);
   if (!r?.ok) { setStatus('删除失败：' + (r?.error || ''), false); return; }
   state.rawInstances.splice(state.instanceIdx, 1);
   state.instanceIdx = clamp(state.instanceIdx, 0, Math.max(0, state.rawInstances.length - 1));
@@ -1980,6 +1982,7 @@ function beginNewShip() {
   state.classId = null;
   state.def = null;
   state.rawInstances = [];
+  state.instancesWorldId = null;
   state.instanceIdx = -1;
   state.selected = null;
   state.newClassModelPath = null;

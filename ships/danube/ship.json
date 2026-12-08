@@ -76,5 +76,7 @@
     "torpedoLaunch": "",
     "torpedoHit": ""
   },
-  "colliders": []
+  "colliders": [
+    {"type": "obb", "center": [0, 0, 0], "halfExtents": [7, 2.8, 11.6]}
+  ]
 }

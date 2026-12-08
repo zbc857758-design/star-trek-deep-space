@@ -150,6 +150,7 @@ export class OpsMenu {
       ? `曲速 WARP ${s.warpFactor}`
       : (s.warpPending ? '曲速蓄力中'
         : (s.impulseMode === 'high' ? `高速脉冲 · ${levelText}` : `低速脉冲 · ${rcsText}`));
+    const shortcut = (id, fallback) => s.shortcut?.(id) ?? fallback;
     const warpNow = s.warpActive
       ? '航行中'
       : (s.warpPending ? '蓄力 / 拉长中' : '待命');
@@ -175,14 +176,14 @@ export class OpsMenu {
         note: `当前：${engineNow}`,
         items: [
           { k: '1', label: '停档 / 制动', run: () => this.actions.stop() },
-          { k: '2', label: '脉冲驱动（O/L 档位）', run: () => this.actions.mode('normal'), on: s.impulseMode !== 'high' },
+          { k: '2', label: `脉冲驱动（${shortcut('throttleUp', 'O')}/${shortcut('throttleDown', 'L')} 档位）`, run: () => this.actions.mode('normal'), on: s.impulseMode !== 'high' },
           { k: '3', label: '高速脉冲', to: 'impulse', on: s.impulseMode === 'high' },
           { k: '4', label: '曲速', to: 'warp', on: s.warpActive || s.warpPending },
         ],
       },
       impulse: {
         title: '高速脉冲',
-        note: `当前：${levelText}${s.braking ? '（制动中）' : ''} · O 加 / L 减`,
+        note: `当前：${levelText}${s.braking ? '（制动中）' : ''} · ${shortcut('throttleUp', 'O')} 加 / ${shortcut('throttleDown', 'L')} 减`,
         items: [
           ...[1, 2, 3, 4, 5, 6].map((n) => ({
             k: String(n), label: `第 ${n} 档`,
@@ -201,7 +202,7 @@ export class OpsMenu {
             k: '1', label: '曲速因子',
             input: { mode: 'decimal', confirm: '保存', commit: (v) => this.actions.warpFactor(v) },
           },
-          { k: '2', label: (s.warpActive || s.warpPending) ? '退出曲速（Z）' : '启动曲速（Z）', on: s.warpActive || s.warpPending, run: () => this.actions.warpToggle() },
+          { k: '2', label: `${(s.warpActive || s.warpPending) ? '退出曲速' : '启动曲速'}（${shortcut('warp', 'Z')}）`, on: s.warpActive || s.warpPending, run: () => this.actions.warpToggle() },
         ],
       },
       weapons: {
@@ -209,10 +210,10 @@ export class OpsMenu {
         note: `${s.lock ? `锁定：${s.lockName} · ${fmtKm(s.lockDist)}` : '未锁定目标（鼠标悬停飞船后点击锁定）'}`
           + ` · 脉冲${!s.hasPulse ? '未安装' : (s.pulseState === 'burst' ? '点射中' : (s.pulseState === 'cooldown' ? `冷却 ${s.pulseCd.toFixed(1)}s` : `能量 ${s.pulseEnergy}`))}`,
         items: [
-          { k: '1', label: s.hasPhaser ? '相位炮（Space）' : '相位炮 · 未安装', run: () => this.actions.phaser() },
-          { k: '2', label: s.hasTorpedo ? '鱼雷（E）' : '鱼雷 · 未安装', run: () => this.actions.torpedo() },
-          { k: '3', label: s.hasPulse ? '脉冲炮（Q）· 前向点射' : '脉冲炮 · 未安装', run: () => this.actions.pulse() },
-          { k: '4', label: '解除锁定（`）', run: () => this.actions.clearLock() },
+          { k: '1', label: s.hasPhaser ? `相位炮（${shortcut('phaser', 'Space')}）` : '相位炮 · 未安装', run: () => this.actions.phaser() },
+          { k: '2', label: s.hasTorpedo ? `鱼雷（${shortcut('torpedo', 'E')}）` : '鱼雷 · 未安装', run: () => this.actions.torpedo() },
+          { k: '3', label: s.hasPulse ? `脉冲炮（${shortcut('pulse', 'Q')}）· 前向点射` : '脉冲炮 · 未安装', run: () => this.actions.pulse() },
+          { k: '4', label: `解除锁定（${shortcut('clearTarget', '\`')}）`, run: () => this.actions.clearLock() },
         ],
       },
       nav: {
@@ -230,17 +231,17 @@ export class OpsMenu {
           { k: '3', label: '脱离轨道', run: () => this.actions.orbitStop() },
           { k: '4', label: '拦截锁定目标（高速脉冲）', run: () => this.actions.intercept() },
           { k: '5', label: '曲速拦截锁定目标', run: () => this.actions.warpIntercept?.() },
-          { k: '6', label: s.velSync ? `取消速度同步（M）· ${s.velSync.name}` : '速度同步（M）', on: !!s.velSync, run: () => this.actions.matchVel() },
+          { k: '6', label: s.velSync ? `取消速度同步（${shortcut('matchVelocity', 'M')}）· ${s.velSync.name}` : `速度同步（${shortcut('matchVelocity', 'M')}）`, on: !!s.velSync, run: () => this.actions.matchVel() },
         ],
       },
       system: {
         title: '系统',
         note: `时间 ${s.timeAccel}× · 按键音效 ${s.soundOn ? '开' : '关'}`,
         items: [
-          { k: '1', label: '时间倍率（= / -）', input: { mode: 'int', commit: (v) => this.actions.time(v) } },
-          { k: '2', label: '相机复位（/）', run: () => this.actions.camReset() },
-          { k: '3', label: `碰撞代理 ${s.colliders ? '开' : '关'}（C）`, on: s.colliders, run: () => this.actions.colliders() },
-          { k: '4', label: `船头轴线 ${s.noseAxis ? '开' : '关'}（G）`, on: s.noseAxis, run: () => this.actions.noseAxis() },
+          { k: '1', label: `时间倍率（${shortcut('timeFaster', '=')} / ${shortcut('timeSlower', '-')}）`, input: { mode: 'int', commit: (v) => this.actions.time(v) } },
+          { k: '2', label: `相机复位（${shortcut('resetCamera', '/')}）`, run: () => this.actions.camReset() },
+          { k: '3', label: `碰撞代理 ${s.colliders ? '开' : '关'}（${shortcut('stopWarpOrColliders', 'C')}）`, on: s.colliders, run: () => this.actions.colliders() },
+          { k: '4', label: `船头轴线 ${s.noseAxis ? '开' : '关'}（${shortcut('axis', 'G')}）`, on: s.noseAxis, run: () => this.actions.noseAxis() },
           { k: '5', label: `按键音效 ${s.soundOn ? '开' : '关'}`, on: s.soundOn, run: () => this.actions.sound() },
           { k: '6', label: `视角 · ${s.cameraMode === 'lag' ? '柔性跟随' : '刚性跟随'}`, on: s.cameraMode === 'lag', run: () => this.actions.cameraMode() },
         ],

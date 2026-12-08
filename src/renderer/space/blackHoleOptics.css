@@ -1,0 +1,11 @@
+#black-hole-optical-dialog{background:#040509;color:#e4edf5;border:1px solid #624e3d;padding:0;width:min(96vw,1680px);max-width:none;max-height:96vh;overflow:hidden}
+#black-hole-optical-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#black-hole-optical-dialog::backdrop{background:#000e}
+.black-hole-optical-top{display:flex;align-items:center;justify-content:space-between;padding:.7rem 1.25rem;background:#10151a}
+.black-hole-optical-top small{letter-spacing:.18em;color:#dca971;font-size:.63rem}
+.black-hole-optical-top h2{font-size:1rem;letter-spacing:.12em;margin:.25rem 0 0}
+.black-hole-optical-actions{display:flex;gap:.5rem}
+.black-hole-optical-actions button{border:1px solid #e7aa70;background:#392b21;color:#fff0df;padding:.55rem .9rem;cursor:pointer}
+.black-hole-optical-actions button:focus-visible{outline:2px solid #ffcc94;outline-offset:3px}
+#black-hole-optical-canvas{display:block;width:100%;height:min(65vh,920px);object-fit:contain;background:#000}
+#black-hole-optical-status{font-size:.8rem;margin:0;padding:.55rem 1.25rem;color:#b7c9d8}

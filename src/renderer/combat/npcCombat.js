@@ -1,14 +1,9 @@
-// 敌舰 AI：发现友舰/玩家后缓慢接近，相位炮为主武器，间歇发射单发鱼雷。
-//
-// 设计约束（来自场景编辑器需求）：
-//   - 约 6000 m 内检测到友舰才主动攻击；超出 9000 m 放弃追击。
-//   - 接近速度刻意放慢（默认 420 m/s），保证玩家能看清完整船体外形。
-//   - 相位炮为主武器；鱼雷有较长独立冷却，不可持续连发。
-//   - 只接管 enemy 单位；友舰 AI 保持原有轨道/巡逻/停靠逻辑。
+// 接触默认观察。明确标记为绝对敌对的 NPC 才能主动开火；其余仅对真正造成战损的射手自卫。
 import { Vector3, Quaternion, Matrix4 } from 'three';
 import { CONFIG } from '../../shared/config.js';
 import { PhaserBeam } from './phaserBeam.js';
 import { TorpedoPool } from './photonTorpedo.js';
+import { mayInitiateEngagement, mayInitiateHostilities, SELF_DEFENSE_WINDOW_S } from './engagementPolicy.js';
 import { bodyGamePos } from '../../shared/scenario/scenario.js';
 
 const _f = new Vector3();
@@ -48,7 +43,8 @@ export class NpcCombat {
     this.damagePlayer = damagePlayer || (() => {});
     this.hitShield = hitShield || (() => {});
     this.onBanner = onBanner || (() => {});
-    this.states = new Map();          // enemy ship -> { beam, target, phaserCd, torpCd }
+    this.states = new Map();
+    this.retaliations = new Map();     // victim -> { exact attacker, expiry }
     // 敌舰鱼雷共用一个池（场景坐标 = 相机相对坐标）
     this.torpedoes = new TorpedoPool(12, 20, '#ff5a3c');
     this.fx.scene.add(this.torpedoes);
@@ -77,16 +73,36 @@ export class NpcCombat {
     this.states.delete(s);
   }
 
-  _validShipTarget(ship) {
-    return ship && !ship.dead && this.aiShips.includes(ship) && ship.def?.role !== 'enemy';
+  recordPlayerHit(victim, playerId) {
+    const player = this.getPlayer();
+    if (!playerId || player?.id !== playerId || victim?.dead || !this.aiShips.includes(victim)) return;
+    this.retaliations.set(victim, {type:'player', id:playerId, until:this.time+SELF_DEFENSE_WINDOW_S});
   }
 
-  _validTarget(st, player) {
-    if (!st.target) return false;
-    if (st.target.type === 'player') {
-      return !!player && player.alive !== false && player.pos;
+  _recordShipHit(victim, attacker) {
+    if (victim?.dead || attacker?.dead || victim === attacker ||
+        !this.aiShips.includes(victim) || !this.aiShips.includes(attacker)) return;
+    this.retaliations.set(victim, {type:'ship', ship:attacker, until:this.time+SELF_DEFENSE_WINDOW_S});
+  }
+
+  _validShipTarget(ship) {
+    return ship && ship.pos && !ship.dead && this.aiShips.includes(ship);
+  }
+
+  _resolveTarget(target, player) {
+    if (target?.type === 'player') {
+      return player?.pos && player.alive !== false && target.id === player.id ? player : null;
     }
-    return this._validShipTarget(st.target.ship);
+    return this._validShipTarget(target?.ship) ? target.ship : null;
+  }
+
+  _validTarget(s, target, player) {
+    const entity = this._resolveTarget(target, player);
+    if (!entity) return false;
+    if (mayInitiateEngagement(s, entity)) return true;
+    const hit = this.retaliations.get(s);
+    return !!hit && hit.until > this.time && hit.type === target.type &&
+      (hit.type === 'player' ? hit.id === target.id : hit.ship === target.ship);
   }
 
   _targetPos(st, player) {
@@ -96,13 +112,17 @@ export class NpcCombat {
 
   _pickTarget(s, player) {
     const cfg = CONFIG.aiCombat;
+    const threat=this.retaliations.get(s);
+    const th=this._resolveTarget(threat,player);
+    if (th && threat.until > this.time && dist3(s.pos,th.pos)<=cfg.detectRange_m) return threat;
+    if (!mayInitiateHostilities(s)) return null;
     let best = null, bestD = Infinity;
-    if (player?.pos && player.alive !== false) {
+    if (player?.pos && player.alive !== false && mayInitiateEngagement(s,player)) {
       const d = dist3(s.pos, player.pos);
-      if (d <= cfg.detectRange_m) { best = { type: 'player' }; bestD = d; }
+      if (d <= cfg.detectRange_m) { best = { type: 'player', id:player.id }; bestD = d; }
     }
     for (const o of this.aiShips) {
-      if (o === s || !this._validShipTarget(o)) continue;
+      if (o === s || !this._validShipTarget(o) || !mayInitiateEngagement(s,o)) continue;
       const d = dist3(s.pos, o.pos);
       if (d <= cfg.detectRange_m && d < bestD) {
         best = { type: 'ship', ship: o };
@@ -113,7 +133,7 @@ export class NpcCombat {
   }
 
   /** 敌舰开火：相位炮（主武器）+ 单发鱼雷（独立长冷却） */
-  _fire(s, st, targetPos, camWorld, player) {
+  _fire(s, st, targetPos, camWorld) {
     const cfg = CONFIG.aiCombat;
     const len = s.def?.length_m ?? 300;
     const fwd = new Vector3(0, 0, 1).applyQuaternion(s.quat);
@@ -130,11 +150,14 @@ export class NpcCombat {
     // 锁定本次开火时的目标：鱼雷飞行期间即使 AI 切换目标，伤害仍结算给原目标
     const fireTarget = st.target;
     const applyDamage = (shieldDmg, hullDmg, hitPoint) => {
+      if (!this._resolveTarget(fireTarget,this.getPlayer())) return;
       if (fireTarget.type === 'player') {
         this.damagePlayer(shieldDmg, hullDmg);
       } else {
         this.hitShield(fireTarget.ship, hitPoint, 1);
-        this.damageShip(fireTarget.ship, shieldDmg, hullDmg);
+        if (this.damageShip(fireTarget.ship, shieldDmg, hullDmg) === true) {
+          this._recordShipHit(fireTarget.ship,s);
+        }
       }
     };
 
@@ -152,9 +175,7 @@ export class NpcCombat {
     if (hasTorp && st.torpCd <= 0) {
       st.torpCd = cfg.torpedoCooldown_s;
       const targetFn = () => {
-        const tp = fireTarget.type === 'player'
-          ? this.getPlayer()?.pos
-          : fireTarget.ship?.pos;
+        const tp = this._resolveTarget(fireTarget,this.getPlayer())?.pos;
         if (!tp) return null;
         const cw = this.getCamWorld();
         return new Vector3(tp[0] - cw.x, tp[1] - cw.y, tp[2] - cw.z);
@@ -176,13 +197,25 @@ export class NpcCombat {
       if (!this.aiShips.includes(s) || s.dead) this._disposeState(s);
     }
 
-    for (const s of [...this.aiShips]) {
-      if (s.dead || s.def?.role !== 'enemy') continue;
-      const st = this.states.get(s) ?? this._initState(s);
-      const playerRef = player ? { ...player, alive: player.alive !== false } : null;
+    for (const [s, hit] of this.retaliations) {
+      if (!this.aiShips.includes(s) || s.dead || hit.until <= this.time || !this._resolveTarget(hit, player)) {
+        this.retaliations.delete(s);
+      }
+    }
 
-      // 目标丢失/超距 → 重新选择
-      if (!this._validTarget(st, playerRef)) st.target = null;
+    for (const s of [...this.aiShips]) {
+      if (s.dead) continue;
+      let st = this.states.get(s);
+      const playerRef = player;
+      if (!st) {
+        const target=this._pickTarget(s,playerRef);
+        if (!target) continue;
+        st=this._initState(s);
+        st.target=target;
+      }
+
+      // 开火前复核授权：目标丢失/超距/自卫失效 → 重新选择。
+      if (!this._validTarget(s, st.target, playerRef)) st.target = null;
       if (st.target) {
         const tp = this._targetPos(st, playerRef);
         if (!tp || dist3(s.pos, tp) > cfg.loseRange_m) st.target = null;
@@ -193,8 +226,8 @@ export class NpcCombat {
       st.phaserCd -= dt;
       st.torpCd -= dt;
       if (!targetPos) {
-        s.engaged = false;
-        if (s.patrol) s.patrol.lastT = null;   // 脱离交战后从当前位置恢复巡逻，不瞬移
+        if (s.engaged && s.patrol) s.patrol.lastT = null;
+        s.engaged = false;   // 脱离交战后从当前位置恢复巡逻，不瞬移
         continue;
       }
 
@@ -224,7 +257,7 @@ export class NpcCombat {
       // 只有会移动的舰船才接管位姿；空间站/停靠舰保持原有轨道或对接口姿态
       s.engaged = canMove;
 
-      if (dist <= cfg.detectRange_m) this._fire(s, st, targetPos, camWorld, playerRef);
+      if (dist <= cfg.detectRange_m) this._fire(s, st, targetPos, camWorld);
     }
 
     for (const st of this.states.values()) st.beam.update(dt);

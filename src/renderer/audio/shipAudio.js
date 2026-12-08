@@ -7,6 +7,9 @@ export class ShipAudio {
     this.cfg = cfg;
     this.ctx = null;
     this.master = null;
+    this.paused = false;
+    this.volumes = { master: cfg.masterVolume ?? 1, flight: 1, effects: 1 };
+    this.buses = {};
     this.buffers = new Map();
     this.loops = new Map();      // name -> { src, gain, on }
     this.combat = new Map();     // phaser / torpedoLaunch / torpedoHit -> AudioBuffer|null
@@ -24,7 +27,13 @@ export class ShipAudio {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       this.ctx = new Ctx({ latencyHint: 'interactive' });
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.cfg.masterVolume ?? 1;
+      this.master.gain.value = this.volumes.master;
+      for (const category of ['flight', 'effects']) {
+        const bus = this.ctx.createGain();
+        bus.gain.value = this.volumes[category];
+        bus.connect(this.master);
+        this.buses[category] = bus;
+      }
       // 限幅器：鱼雷发射音量按设定可以 >1，这里防止叠加时爆音
       this.limiter = this.ctx.createDynamicsCompressor();
       this.limiter.threshold.value = -6;
@@ -55,7 +64,22 @@ export class ShipAudio {
 
   /** 浏览器自动播放策略：首次用户按键/点击后恢复 AudioContext */
   resume() {
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+    if (!this.paused && this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
+  }
+
+  setPaused(value) {
+    if (value === this.paused) return;
+    this.paused = value;
+    if (!this.ctx || this.ctx.state === 'closed') return;
+    (value ? this.ctx.suspend() : this.ctx.resume()).catch(() => {});
+  }
+
+  setVolumes(volumes) {
+    this.volumes = { ...this.volumes, ...volumes };
+    if (!this.ctx || !this.master) return;
+    for (const [category, node] of Object.entries({ master: this.master, ...this.buses })) {
+      node.gain.setTargetAtTime(this.volumes[category], this.ctx.currentTime, 0.025);
+    }
   }
 
   /** 一次性音效（进入/退出）：淡入后自然播完，不截断；可覆盖音量/起音时间 */
@@ -71,7 +95,7 @@ export class ShipAudio {
     const t0 = this.ctx.currentTime;
     g.gain.setValueAtTime(0, t0);
     g.gain.linearRampToValueAtTime(vol, t0 + fade);
-    src.connect(g).connect(this.master);
+    src.connect(g).connect(this.buses[name === 'opsButton' ? 'effects' : 'flight']);
     src.start(t0);
     src.onended = () => { try { g.disconnect(); } catch { /* 已断开 */ } };
   }
@@ -98,7 +122,7 @@ export class ShipAudio {
       const vol = this.cfg.volume?.[name] ?? 0.4;
       g.gain.setValueAtTime(0, t0);
       g.gain.linearRampToValueAtTime(vol, t0 + (this.cfg.fade?.loopIn_s ?? 0.3));
-      src.connect(g).connect(this.master);
+      src.connect(g).connect(this.buses.flight);
       src.start(t0);
       this.loops.set(name, { src, gain: g, on: true });
     } else if (cur?.on) {
@@ -170,7 +194,7 @@ export class ShipAudio {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0, t0);
     g.gain.linearRampToValueAtTime(0.4, t0 + 0.02);
-    src.connect(g).connect(this.master);
+    src.connect(g).connect(this.buses.effects);
     src.start(t0);
     this.phaserSrc = { src, gain: g };
     return buf.duration;
@@ -206,7 +230,7 @@ export class ShipAudio {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0, t0);
     g.gain.linearRampToValueAtTime(0.55, t0 + 0.02);
-    src.connect(g).connect(this.master);
+    src.connect(g).connect(this.buses.effects);
     src.start(t0);
     this.pulseSrc = { src, gain: g };
     return buf.duration;
@@ -239,7 +263,7 @@ export class ShipAudio {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0, t0);
     g.gain.linearRampToValueAtTime(2.4, t0 + 0.015);
-    src.connect(g).connect(this.master);
+    src.connect(g).connect(this.buses.effects);
     src.start(t0);
     this.torpedoSrc = { src, gain: g };
     src.onended = () => {
@@ -258,7 +282,7 @@ export class ShipAudio {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0, t0);
     g.gain.linearRampToValueAtTime(0.5, t0 + 0.015);
-    src.connect(g).connect(this.master);
+    src.connect(g).connect(this.buses.effects);
     src.start(t0);
     src.onended = () => { try { g.disconnect(); } catch { /* ignore */ } };
   }

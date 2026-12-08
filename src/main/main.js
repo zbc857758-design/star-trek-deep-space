@@ -1,12 +1,143 @@
+import { createExplorationStore } from './explorationStorage.js';
 // Electron 主进程：本地 app:// 协议 + WebGPU 启用 + 冒烟截图模式
 import { app, BrowserWindow, protocol, net, ipcMain, dialog, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { makeClient } from '../multiplayer/client.js';
+import { makeRelay } from '../multiplayer/relay.js';
+import { once } from 'node:events';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { normalizeShipDef, mergeShipInstance } from '../shared/ship/shipConfig.js';
+import { portableDataPath, preparePortableData } from './portablePaths.js';
+import { createWorldStore, replaceJson } from './worldStorage.js';
+import { createReleaseUpdateChecker } from './releaseUpdates.js';
+
+const cliOption = key => process.argv.find(a=>a.startsWith('--'+key+'='))?.slice(key.length+3);
+let lanSession = null;
+let lanConfiguring = false;
+const fromFlight = e => {
+  try {
+    const u = new URL(e.senderFrame?.url);
+    return !e.senderFrame.parent && u.protocol === 'app:' && u.hostname === 'bundle'
+      && u.pathname === '/src/renderer/index.html';
+  } catch { return false; }
+};
+function lanSceneKey() {
+  const canonical = (value) => {
+    if (!value || typeof value !== 'object') return value;
+    if (Array.isArray(value)) return value.map(canonical);
+    return Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])]));
+  };
+  return createHash('sha256').update(JSON.stringify(canonical(readLiveShips()))).digest('hex').slice(0,32);
+}
+function stopLanRoom() {
+  const relay = lanSession?.relay;
+  lanSession = null;
+  relay?.server.close();
+  relay?.server.closeAllConnections();
+}
+app.on('before-quit', stopLanRoom);
+ipcMain.handle('lan:configure', async (e, options) => {
+  if (!fromFlight(e) || lanConfiguring || activeExplorationWindows.has(e.sender.id)) return {ok:false,error:'联机设置正在使用'};
+  if (options?.mode === 'solo') { stopLanRoom(); return {ok:true}; }
+  if (options?.mode !== 'host' && options?.mode !== 'join') return {ok:false,error:'无效的联机模式'};
+  lanConfiguring = true;
+  let relay;
+  try {
+    const world = lanSceneKey();
+    let {url, code} = options;
+    if (options.mode === 'host') {
+      relay = makeRelay({world});
+      relay.server.listen(0,'127.0.0.1');
+      await once(relay.server,'listening');
+      url = 'http://127.0.0.1:' + relay.server.address().port;
+      code = relay.secret;
+    }
+    const client = makeClient({url,code,id:randomUUID()});
+    if (!client) return {ok:false,error:'请填写本机或局域网地址和 24 位房间口令'};
+    const error = await client.check(world);
+    if (error) return {ok:false,error};
+    stopLanRoom();
+    lanSession = {client,world,relay};
+    relay = null;
+    return options.mode === 'host' ? {ok:true,url,code} : {ok:true};
+  } catch { return {ok:false,error:'无法启动或连接联机房间'}; }
+  finally { relay?.server.close(); lanConfiguring = false; }
+});
+ipcMain.handle('lan:enabled', async e => {
+  if (!fromFlight(e)) return false;
+  const world = lanSceneKey();
+  if (lanSession) return lanSession.world === world;
+  const client = makeClient({url:cliOption('multiplayer'),code:cliOption('room'),id:randomUUID()});
+  if (!client || await client.check(world)) return false;
+  lanSession = {client,world};
+  return true;
+});
+ipcMain.handle('lan:state', (e, pose) => fromFlight(e) && lanSession
+  ? lanSession.client({world:lanSession.world,pose}) : null);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
+let PORTABLE_DATA = null;
+try {
+  PORTABLE_DATA = portableDataPath({ isPackaged: app.isPackaged });
+  if (PORTABLE_DATA) preparePortableData(PORTABLE_DATA, app);
+} catch (error) {
+  dialog.showErrorBox('Star Trek: Deep Space', '便携版无法写入数据。请把整个 ZIP 解压到可写目录再启动，勿直接在 ZIP 里运行。\n\n' + error.message);
+  app.exit(1);
+  process.exit(1);
+}
+const updatePreference = path.join(app.getPath('userData'), 'updates.json');
+const releaseUpdates = createReleaseUpdateChecker({
+  platform:app.isPackaged ? process.platform : null, arch:process.arch,
+  version:app.getVersion(), portable:!!PORTABLE_DATA,
+  readPreference:() => JSON.parse(fs.readFileSync(updatePreference,'utf8')).auto,
+  writePreference:auto => replaceJson(updatePreference,{auto}),
+});
+ipcMain.handle('updates:settings', e => fromFlight(e) ? releaseUpdates.settings() : {supported:false});
+ipcMain.handle('updates:enable', (e,auto) => fromFlight(e) && releaseUpdates.enable(auto));
+ipcMain.handle('updates:check', (e,mode) => fromFlight(e)
+  ? releaseUpdates.check(mode) : {status:'unsupported'});
+ipcMain.handle('updates:open-release', e => {
+  if (!fromFlight(e)) return false;
+  const win=BrowserWindow.fromWebContents(e.sender);
+  if (!win) return false;
+  return releaseUpdates.confirmAndOpen({
+    confirm: async version => {
+      const answer=await dialog.showMessageBox(win,{
+        type:'info', title:'游戏更新', message:`在浏览器打开 v${version} 发布页？`,
+        detail:PORTABLE_DATA
+          ? '游戏不会下载安装。便携版请先备份 PortableData，把新版解压到新目录，不要覆盖现有存档。'
+          : '游戏不会下载安装。请只在仓库的发布页下载，并在运行安装程序前核验其发布者。',
+        buttons:['取消','打开发布页'], cancelId:0, defaultId:0, noLink:true,
+      });
+      return answer.response===1;
+    },
+    open: url => shell.openExternal(url),
+    stillAllowed: () => !win.isDestroyed() && fromFlight(e),
+  });
+});
+
+const activeExplorationWindows = new Set();
+const explorationStore = createExplorationStore(app.getPath('userData'));
+ipcMain.handle('exploration:open', e => {
+  if (!fromFlight(e) || lanSession || lanConfiguring) return {ok:false,error:'请退出联机后再开始探索。'};
+  try {
+    const state = explorationStore.open();
+    if (!activeExplorationWindows.has(e.sender.id)) {
+      activeExplorationWindows.add(e.sender.id);
+      e.sender.once('destroyed', () => activeExplorationWindows.delete(e.sender.id));
+    }
+    return {ok:true,state};
+  } catch (error) { return {ok:false,error:error.message}; }
+});
+ipcMain.handle('exploration:command', (e, action, p) => {
+  if (!fromFlight(e) || !activeExplorationWindows.has(e.sender.id)) return {ok:false,error:'探索未启动。'};
+  try { return {ok:true,state:explorationStore.execute(action,p)}; }
+  catch (error) { return {ok:false,error:error.message}; }
+});
+
 const SMOKE = process.argv.includes('--smoke');
 const SELFTEST = process.argv.includes('--selftest');
 const SHOTS = process.argv.includes('--shots');
@@ -70,7 +201,7 @@ function serveAppProtocol() {
 // ---------------- 飞船文件夹（同级舰共享一个类文件夹）
 // ships/<classId>/ship.json + 模型 + 音效；ships/index.json 存同级舰实例。
 // 开发时直接读项目里的 ships/；打包后读用户数据目录，方便单独分发飞船包。
-// ENTERPRISE_SHIPS_DIR 可强制指定飞船目录（便携版/测试用）。
+// 便携版始终用本包的 PortableData/ships；其它模式仍支持 ENTERPRISE_SHIPS_DIR。
 const DEV_SHIPS_DIR = path.join(ROOT, 'ships');
 const USER_SHIPS_DIR = path.join(app.getPath('userData'), 'ships');
 function hasShips(dir) {
@@ -80,8 +211,8 @@ function hasShips(dir) {
       .some((d) => d.isDirectory() && fs.existsSync(path.join(dir, d.name, 'ship.json')));
   } catch { return false; }
 }
-const SHIPS_DIR = process.env.ENTERPRISE_SHIPS_DIR
-  ? path.resolve(process.env.ENTERPRISE_SHIPS_DIR)
+const SHIPS_DIR = PORTABLE_DATA ? USER_SHIPS_DIR
+  : process.env.ENTERPRISE_SHIPS_DIR ? path.resolve(process.env.ENTERPRISE_SHIPS_DIR)
   : (hasShips(DEV_SHIPS_DIR) ? DEV_SHIPS_DIR : USER_SHIPS_DIR);
 const MANIFEST = path.join(SHIPS_DIR, 'index.json');
 const SAFE_ID = /^[a-z0-9][a-z0-9-_]{0,63}$/i;
@@ -95,65 +226,15 @@ function ensureShipsDir() {
 // 每个世界只记录“场景里部署了哪些单位”。实时文件仍是 ships/index.json，
 // 游戏、开始界面、场景编辑器都读它；切换世界时先把当前场景写回
 // ships/worlds/<世界id>.json，再把目标世界的内容写入 index.json。
-const WORLDS_DIR = path.join(SHIPS_DIR, 'worlds');
-const WORLDS_REGISTRY = path.join(WORLDS_DIR, 'registry.json');
+const {
+  worldsDir: WORLDS_DIR, worldFile, readLiveShips, readWorldRegistry, readWorldShips,
+  writeWorldShips, saveWorldRegistry, saveActive, createAndActivate, activateWorld,
+} = createWorldStore(SHIPS_DIR, {
+  initialShips: () => scanClassIds().map((id) => ({ id, classId: id })),
+});
 
 function readJsonSafe(file, fallback = null) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
-}
-
-function writeJson(file, data) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(data, null, 2));
-}
-
-function worldFile(id) { return path.join(WORLDS_DIR, `${id}.json`); }
-
-/** 世界清单；首次运行时把现有 index.json 存成「世界一」（原文件保留不动） */
-function readWorldRegistry() {
-  let reg = readJsonSafe(WORLDS_REGISTRY);
-  if (!reg || !Array.isArray(reg.worlds) || !reg.worlds.length) {
-    const now = new Date().toISOString();
-    const live = readJsonSafe(MANIFEST);
-    const ships = Array.isArray(live?.ships) ? live.ships : [];
-    if (!fs.existsSync(worldFile('world-1'))) writeJson(worldFile('world-1'), { schemaVersion: 1, ships });
-    reg = {
-      schemaVersion: 1,
-      activeWorldId: 'world-1',
-      worlds: [{ id: 'world-1', name: '世界一', createdAt: now, updatedAt: now }],
-    };
-    writeJson(WORLDS_REGISTRY, reg);
-  }
-  if (!reg.worlds.some((w) => w.id === reg.activeWorldId)) reg.activeWorldId = reg.worlds[0].id;
-  return reg;
-}
-
-function saveWorldRegistry(reg) { writeJson(WORLDS_REGISTRY, reg); }
-
-function readWorldShips(id) {
-  const j = readJsonSafe(worldFile(id));
-  return Array.isArray(j?.ships) ? j.ships : [];
-}
-
-function writeWorldShips(id, ships) {
-  writeJson(worldFile(id), { schemaVersion: 1, ships });
-}
-
-/** 把实时 index.json 里的场景写回当前世界文件（切走 / 新建前调用） */
-function syncActiveWorldFile() {
-  const reg = readWorldRegistry();
-  const live = readJsonSafe(MANIFEST);
-  writeWorldShips(reg.activeWorldId, Array.isArray(live?.ships) ? live.ships : []);
-}
-
-/** 把某个世界的内容装载为实时 index.json */
-function activateWorld(id, reg = readWorldRegistry()) {
-  syncActiveWorldFile();
-  writeJson(MANIFEST, { schemaVersion: 1, ships: readWorldShips(id) });
-  reg.activeWorldId = id;
-  const w = reg.worlds.find((x) => x.id === id);
-  if (w) w.updatedAt = new Date().toISOString();
-  saveWorldRegistry(reg);
 }
 
 function activeWorldInfo() {
@@ -165,11 +246,11 @@ function activeWorldInfo() {
 /** 某飞船类在所有世界里的部署总数（删除共享飞船时保护其它世界的数据） */
 function classUsageAllWorlds(classId) {
   const reg = readWorldRegistry();
-  const live = readJsonSafe(MANIFEST);
+  const live = readLiveShips();
   let count = 0;
   for (const w of reg.worlds) {
     const ships = w.id === reg.activeWorldId
-      ? (Array.isArray(live?.ships) ? live.ships : [])
+      ? live
       : readWorldShips(w.id);
     count += ships.filter((s) => String(s?.classId ?? s?.id ?? '') === String(classId)).length;
   }
@@ -193,58 +274,47 @@ function removeClassFromOtherWorlds(classId) {
 
 /** 读取实例列表；兼容旧格式（字符串 id） */
 function readManifest() {
-  try {
-    const j = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
-    const list = Array.isArray(j.ships) ? j.ships : [];
-    const out = list.map((s) => (typeof s === 'string'
-      ? { id: s, classId: s }
-      : s)).filter((s) => s && SAFE_ID.test(String(s.id)) && SAFE_ID.test(String(s.classId ?? s.id)));
-    // 巡检专用：拦截/漂移/停靠闪烁需要一艘在轨银河级作为移动目标（不写回 index.json）
-    if ((FLICKERTEST || INTERCEPTTEST || NODRIFTTEST)
-      && !out.some((s) => s.id === 'yamato')) {
-      out.splice(Math.min(1, out.length), 0, {
-        id: 'yamato', classId: 'galaxy', name: '银河级 · 大和号', shortName: '大和号',
-        role: 'friendly', playable: true,
-        orbit: { alt_m: 1200000, inc_deg: 28, node_deg: 20, phase: 0.6, aboveStart: false, lateral_m: 0 },
-      });
-    }
-    // 巡检专用：临时放一艘飞艇停在银河级上（不写回 index.json）
-    if (FLICKERTEST && fs.existsSync(path.join(SHIPS_DIR, 'danube', 'ship.json'))
-      && !out.some((s) => s.id === 'flk-danube-p')) {
-      out.push({
-        id: 'flk-danube-p', classId: 'danube', name: '飞艇测试P', shortName: '飞艇P',
-        role: 'friendly', playable: true, dockedTo: { targetId: 'enterprise-d', port: 1 },
-      });
-      out.push({
-        id: 'flk-danube-y', classId: 'danube', name: '飞艇测试Y', shortName: '飞艇Y',
-        role: 'friendly', playable: true, dockedTo: { targetId: 'yamato', port: 1 },
-      });
-    }
-    // 巡检专用：存档里没有空间站时临时补一个 DS9（不写回 index.json）；已有空间站就用存档里的
-    if (DOCKTEST) {
-      const hasStation = out.some((s) => {
-        try { return readClassRaw(String(s.classId ?? s.id)).kind === 'station'; } catch { return false; }
-      });
-      if (!hasStation && fs.existsSync(path.join(SHIPS_DIR, 'ds9', 'ship.json'))) {
-        out.push({
-          id: 'ds9', classId: 'ds9', name: '深空九号空间站 DS9', shortName: 'DS9',
-          role: 'friendly', playable: true, kind: 'station',
-          orbit: { alt_m: 400000, aboveStart: true, lateral_m: 3000 },
-        });
-        const od = out.find((s) => s.id === 'odyssey');
-        if (od && !od.dockedTo) od.dockedTo = { targetId: 'ds9', port: 0 };
-      }
-    }
-    return out;
-  } catch {
-    try {
-      return fs.readdirSync(SHIPS_DIR, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && SAFE_ID.test(d.name))
-        .map((d) => d.name)
-        .filter((id) => fs.existsSync(path.join(SHIPS_DIR, id, 'ship.json')))
-        .map((id) => ({ id, classId: id }));
-    } catch { return []; }
+  const list = readLiveShips();
+  const out = list.map((s) => (typeof s === 'string'
+    ? { id: s, classId: s }
+    : s)).filter((s) => s && SAFE_ID.test(String(s.id)) && SAFE_ID.test(String(s.classId ?? s.id)));
+  // 巡检专用：拦截/漂移/停靠闪烁需要一艘在轨银河级作为移动目标（不写回 index.json）
+  if ((FLICKERTEST || INTERCEPTTEST || NODRIFTTEST)
+    && !out.some((s) => s.id === 'yamato')) {
+    out.splice(Math.min(1, out.length), 0, {
+      id: 'yamato', classId: 'galaxy', name: '银河级 · 大和号', shortName: '大和号',
+      role: 'friendly', playable: true,
+      orbit: { alt_m: 1200000, inc_deg: 28, node_deg: 20, phase: 0.6, aboveStart: false, lateral_m: 0 },
+    });
   }
+  // 巡检专用：临时放一艘飞艇停在银河级上（不写回 index.json）
+  if (FLICKERTEST && fs.existsSync(path.join(SHIPS_DIR, 'danube', 'ship.json'))
+    && !out.some((s) => s.id === 'flk-danube-p')) {
+    out.push({
+      id: 'flk-danube-p', classId: 'danube', name: '飞艇测试P', shortName: '飞艇P',
+      role: 'friendly', playable: true, dockedTo: { targetId: 'enterprise-d', port: 1 },
+    });
+    out.push({
+      id: 'flk-danube-y', classId: 'danube', name: '飞艇测试Y', shortName: '飞艇Y',
+      role: 'friendly', playable: true, dockedTo: { targetId: 'yamato', port: 1 },
+    });
+  }
+  // 巡检专用：存档里没有空间站时临时补一个 DS9（不写回 index.json）；已有空间站就用存档里的
+  if (DOCKTEST) {
+    const hasStation = out.some((s) => {
+      try { return readClassRaw(String(s.classId ?? s.id)).kind === 'station'; } catch { return false; }
+    });
+    if (!hasStation && fs.existsSync(path.join(SHIPS_DIR, 'ds9', 'ship.json'))) {
+      out.push({
+        id: 'ds9', classId: 'ds9', name: '深空九号空间站 DS9', shortName: 'DS9',
+        role: 'friendly', playable: true, kind: 'station',
+        orbit: { alt_m: 400000, aboveStart: true, lateral_m: 3000 },
+      });
+      const od = out.find((s) => s.id === 'odyssey');
+      if (od && !od.dockedTo) od.dockedTo = { targetId: 'ds9', port: 0 };
+    }
+  }
+  return out;
 }
 
 function writeManifest(instances) {
@@ -259,13 +329,7 @@ function writeManifest(instances) {
     const { _dup, ...rest } = s;   // 忽略历史巡检标记
     out.push({ ...rest, id, classId });
   }
-  fs.writeFileSync(MANIFEST, JSON.stringify({ schemaVersion: 1, ships: out }, null, 2));
-  // 同步写回当前世界：之后切换世界不会丢掉刚保存的场景
-  try {
-    writeWorldShips(readWorldRegistry().activeWorldId, out);
-  } catch (e) {
-    console.warn('WORLD_SYNC_FAIL ' + (e?.message || e));
-  }
+  saveActive(out);
 }
 
 function scanClassIds() {
@@ -333,8 +397,9 @@ ipcMain.handle('ships:list', () => {
 ipcMain.handle('ships:read-class', (_e, classId) => {
   try {
     const raw = readClassRaw(String(classId));
+    const world = activeWorldInfo();
     const instances = readManifest().filter((s) => String(s.classId ?? s.id) === String(classId));
-    return { ok: true, classDef: raw, instances };
+    return { ok: true, classDef: raw, instances, world };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }
@@ -404,8 +469,15 @@ ipcMain.handle('ships:save-class', (_e, payload = {}) => {
 });
 
 /** 保存一艘同级舰实例（名字/阵营/轨道/单舰武器覆盖） */
-ipcMain.handle('ships:save-instance', (_e, instance = {}) => {
+function assertInstanceWorld(worldId) {
+  if (!worldId || worldId !== activeWorldInfo().id) {
+    throw new Error('当前世界已切换或尚未载入。切回原世界后重试，或点「刷新」载入当前世界。');
+  }
+}
+
+ipcMain.handle('ships:save-instance', (_e, instance = {}, worldId) => {
   try {
+    assertInstanceWorld(worldId);
     ensureShipsDir();
     const id = String(instance.id ?? '');
     const classId = String(instance.classId ?? '');
@@ -426,8 +498,9 @@ ipcMain.handle('ships:save-instance', (_e, instance = {}) => {
   }
 });
 
-ipcMain.handle('ships:delete-instance', (_e, id) => {
+ipcMain.handle('ships:delete-instance', (_e, id, worldId) => {
   try {
+    assertInstanceWorld(worldId);
     if (!SAFE_ID.test(String(id))) throw new Error('非法 id');
     writeManifest(readManifest().filter((s) => s.id !== String(id)));
     return { ok: true };
@@ -469,7 +542,7 @@ ipcMain.handle('ships:delete-class', async (e, classId) => {
   try {
     if (!SAFE_ID.test(String(classId))) throw new Error('非法 classId');
     const win = BrowserWindow.fromWebContents(e.sender);
-    const live0 = readJsonSafe(MANIFEST);
+    const live0 = { ships: readLiveShips() };
     const activeCount = (Array.isArray(live0?.ships) ? live0.ships : [])
       .filter((s) => String(s?.classId ?? s?.id ?? '') === String(classId)).length;
     const otherCount = Math.max(0, classUsageAllWorlds(classId) - activeCount);
@@ -621,8 +694,7 @@ ipcMain.handle('scene:save', (_e, payload = {}) => {
 ipcMain.handle('worlds:list', () => {
   try {
     const reg = readWorldRegistry();
-    const live = readJsonSafe(MANIFEST);
-    const activeShips = Array.isArray(live?.ships) ? live.ships : [];
+    const activeShips = readLiveShips();
     return {
       ok: true,
       activeWorldId: reg.activeWorldId,
@@ -650,20 +722,9 @@ ipcMain.handle('worlds:create', (_e, payload = {}) => {
     while (reg.worlds.some((w) => w.id === `world-${n}`) || fs.existsSync(worldFile(`world-${n}`))) n++;
     const id = `world-${n}`;
     const copyFrom = String(payload.copyFrom ?? '');
-    let ships = [];
-    if (copyFrom) {
-      if (!reg.worlds.some((w) => w.id === copyFrom)) throw new Error('要复制的世界不存在');
-      if (copyFrom === reg.activeWorldId) syncActiveWorldFile();
-      ships = readWorldShips(copyFrom);
-    }
-    syncActiveWorldFile();      // 先保住当前世界的场景，再切换
-    writeWorldShips(id, ships);
     const now = new Date().toISOString();
-    reg.worlds.push({ id, name, createdAt: now, updatedAt: now });
-    reg.activeWorldId = id;
-    writeJson(MANIFEST, { schemaVersion: 1, ships });
-    saveWorldRegistry(reg);
-    return { ok: true, world: { id, name, count: ships.length }, activeWorldId: id };
+    const count = createAndActivate({ id, name, createdAt: now, updatedAt: now }, copyFrom);
+    return { ok: true, world: { id, name, count }, activeWorldId: id };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }
@@ -2887,6 +2948,7 @@ async function createWindow() {
   if (DOCKSTERNTEST) q.push('ship=excelsior-orbit');
   if (CAMTEST) q.push('ship=enterprise-d');   // 跳过开始界面，但保留真实鼠标输入
   if (process.argv.includes('--nocloud')) q.push('nocloud=1');
+  if (process.argv.includes('--webgl')) q.push('webgl=1');
   if (process.argv.includes('--starmap') || SMAPSHOT || INTERCEPTTEST) q.push('starmap=1');
   if (PERFTEST) q.push('perf=1');
   if (planetArg) q.push('planet=' + encodeURIComponent(planetArg));
@@ -3155,22 +3217,21 @@ app.whenReady().then(async () => {
       const out = await win.webContents.executeJavaScript(`(async () => {
         const api = window.shipAPI;
         const before = await api.listShips();
-        const y = before.ships.find((s) => s.id === 'yamato');
+        const cls = await api.readClass('galaxy');
         const e0 = before.ships.find((s) => s.id === 'enterprise-d');
-        const origOv = y.overrides ? JSON.parse(JSON.stringify(y.overrides)) : null;
+        const orig = cls.instances?.find((s) => s.id !== 'enterprise-d');
+        if (!cls.ok || !e0 || !orig) {
+          return { fixtureError: '需要默认场景中的企业号与另一艘银河级舰。' };
+        }
         const inst = {
-          id: y.id, classId: y.classId, name: y.name, shortName: y.shortName,
-          aliases: y.aliases, role: y.role, playable: y.playable, orbit: y.orbit,
+          ...orig,
           overrides: { phaser: { reload_s: 4.25 }, torpedo: { magazine: 3 } },
         };
-        const save = await api.saveInstance(inst);
+        const save = await api.saveInstance(inst, cls.world.id);
         const after = await api.listShips();
         const e = after.ships.find((s) => s.id === 'enterprise-d');
-        const y2 = after.ships.find((s) => s.id === 'yamato');
-        const revert = { ...inst };
-        revert.overrides = origOv;
-        await api.saveInstance(revert);
-        const cls = await api.readClass('galaxy');
+        const changed = after.ships.find((s) => s.id === orig.id);
+        await api.saveInstance({ ...orig, overrides: orig.overrides ?? null }, cls.world.id);
         const clsSave = await api.saveClass({ classId: 'galaxy', classDef: cls.classDef });
         // 二进制模型导入（FBX/OBJ/STL 在编辑器里转成 GLB 后走这条通道）
         const binIn = await api.readFile(${JSON.stringify(path.join(SHIPS_DIR, 'galaxy', 'enterprise.glb'))});
@@ -3181,8 +3242,9 @@ app.whenReady().then(async () => {
           saveOk: save.ok,
           enterpriseBefore: e0.phaser.reload_s,
           enterpriseAfter: e.phaser.reload_s,
-          yamatoReload: y2.phaser.reload_s,
-          yamatoMag: y2.torpedo.magazine,
+          testInstance: orig.id,
+          testInstanceReload: changed.phaser.reload_s,
+          testInstanceMag: changed.torpedo.magazine,
           enterpriseMag: e.torpedo.magazine,
           classSaveOk: clsSave.ok,
           classRingRadius: clsSave.classDef?.phaser?.ring?.radius_m,
@@ -3198,7 +3260,7 @@ app.whenReady().then(async () => {
       })()`);
       console.log('EDITOR_TEST ' + JSON.stringify(out));
       try { fs.rmSync(path.join(SHIPS_DIR, 'zz-import-test'), { recursive: true, force: true }); } catch { /* ignore */ }
-      app.exit(0);
+      app.exit(out.fixtureError ? 1 : 0);
       return;
     }
     if (EDITOR_SHOT) {

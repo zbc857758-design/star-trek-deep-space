@@ -130,7 +130,7 @@ export class Autopilot {
 
     const bname = String(body.profile?.name ?? body.key).split(' ')[0];
     this.orbit = {
-      center: body.center.slice(), bodyR: body.R, bodyName: bname, R, e1: up, e2, omega,
+      center: body.center.slice(), body:body.motion ? body : null, bodyR: body.R, bodyName: bname, R, e1: up, e2, omega,
     };
     this.env.autoVel = this.env.v.slice();
     this.mode = 'orbit-transfer';
@@ -315,12 +315,13 @@ export class Autopilot {
   _updateOrbitTransfer(dt) {
     const env = this.env;
     const o = this.orbit;
-    const rel = sub(env.p, o.center);
+    const center=o.body?.center ?? o.center;
+    const rel = sub(env.p, center);
     const phi = Math.atan2(dot(rel, o.e2), dot(rel, o.e1));
     const c = Math.cos(phi), s = Math.sin(phi);
-    const targetPos = add(o.center, add(scale(o.e1, o.R * c), scale(o.e2, o.R * s)));
+    const targetPos = add(center, add(scale(o.e1, o.R * c), scale(o.e2, o.R * s)));
     const prograde = add(scale(o.e1, -s), scale(o.e2, c));
-    const targetVel = scale(prograde, o.R * o.omega);
+    const targetVel = add(o.body?.orbitVelocity_m_s ?? [0,0,0],scale(prograde,o.R*o.omega));
     const err = sub(targetPos, env.p);
     const dErr = mag(err);
     const cfg = CONFIG.orbit ?? {};
@@ -332,7 +333,7 @@ export class Autopilot {
     const dv = mag(sub(targetVel, env.v));
     if (dErr < (cfg.engageDist_m ?? 1500) && dv < (cfg.engageDv_mps ?? 40)) {
       env.startOrbitHold({
-        center: o.center, bodyR: o.bodyR, bodyName: o.bodyName,
+        center, body:o.body, bodyR: o.bodyR, bodyName: o.bodyName,
         R: o.R, e1: o.e1, e2: o.e2, angle: phi, omega: o.omega,
       });
       this.mode = 'orbit-hold';

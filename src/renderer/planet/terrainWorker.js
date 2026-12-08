@@ -4,8 +4,8 @@ import { faceDir } from '../../shared/planet/cubesphere.js';
 import { getProfile, paletteColor } from '../../shared/planet/profiles.js';
 
 self.onmessage = (e) => {
-  const { id, key, face, level, ix, iy, grid, uvTiles = 2500, uvOffsetU = 0, baseDrop = 0, skirtRatio = 0.06, planet = 'earth' } = e.data;
-  const prof = getProfile(planet);
+  const { id, key, face, level, ix, iy, grid, uvTiles = 2500, uvOffsetU = 0, baseDrop = 0, skirtRatio = 0.06, planet = 'earth', profile = null } = e.data;
+  const prof = profile ?? getProfile(planet);
   const R = prof.radius_m;
   const n = 2 ** level;
   const s0 = -1 + (2 * ix) / n;

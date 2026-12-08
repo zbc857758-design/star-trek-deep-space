@@ -49,6 +49,7 @@ export class CombatSystem {
     this.onBanner = opts.onBanner || (() => {});
     this.canFire = opts.canFire || (() => true);
     this.onTargetDestroyed = opts.onTargetDestroyed || (() => {});
+    this.onPlayerHit = opts.onPlayerHit;
 
     this.lock = null;                              // 已锁定目标
     this.hover = null;                             // 鼠标悬停目标
@@ -159,6 +160,7 @@ export class CombatSystem {
       hull: this.def.health?.hull ?? 10000,
     };
     this.playerMaxHealth = { ...this.playerHealth };
+    this.standardPlayerShield = this.playerHealth.shield;
     this.aiShields = new Map();
     this.aiHealth = new Map();
     this.aiMaxHealth = new Map();
@@ -507,12 +509,12 @@ export class CombatSystem {
     this.impacts.push({ t: 0 });
     if (this.impacts.length > 8) this.impacts.shift();
     // 固定伤害：每次脉冲扣固定 HP，不随目标最大血量缩放
-    this._damage(this.lock, this.def.phaser.shieldDamage, this.def.phaser.hullDamage);
+    this._damage(this.lock, this.def.phaser.shieldDamage, this.def.phaser.hullDamage, true);
   }
 
   /** 供敌舰 AI 调用：对友舰/空间站结算伤害 */
   damageShip(target, shieldDmg, hullDmg) {
-    this._damage(target, shieldDmg, hullDmg);
+    return this._damage(target, shieldDmg, hullDmg);
   }
 
   /** 供敌舰 AI 调用：目标护盾命中闪光（point 为场景坐标） */
@@ -543,11 +545,27 @@ export class CombatSystem {
     this._refreshHud();
   }
 
+  /** Engineering changes capacity only; it does not repair or charge shields. */
+  setExplorationShieldFactor(factor = 1) {
+    if (!Number.isFinite(factor) || factor < 1 || factor > 1.10) return;
+    this.playerMaxHealth.shield = Math.round(this.standardPlayerShield * factor);
+    this.playerHealth.shield = Math.min(this.playerHealth.shield,this.playerMaxHealth.shield);
+    this._refreshHud();
+  }
+
+  /** Called only after the local Federation service accepts an explicit request. */
+  restoreAtSpacedock() {
+    Object.assign(this.playerHealth, this.playerMaxHealth);
+    this.playerShield.shell.visible = this.playerHealth.shield > 0;
+    this._refreshHud();
+  }
+
   /** 先扣护盾，护盾破后扣舰体（绝对值 HP）；护盾归零播盾破音，舰体归零触发爆炸 */
-  _damage(target, shieldDmg, hullDmg) {
+  _damage(target, shieldDmg, hullDmg, fromPlayer = false) {
     const h = this.aiHealth.get(target);
-    if (!h || h.hull <= 0) return;
+    if (!h || h.hull <= 0 || !Number.isFinite(shieldDmg) || shieldDmg <= 0 || !Number.isFinite(hullDmg) || hullDmg < 0) return false;
     const beforeShield = h.shield;
+    const beforeHull = h.hull;
     const sd = Math.min(h.shield, shieldDmg);
     h.shield -= sd;
     const rest = shieldDmg - sd;
@@ -557,7 +575,10 @@ export class CombatSystem {
       const shield = this.aiShields.get(target);
       if (shield) shield.shell.visible = false;   // 护盾已破：不再显示护盾闪光
     }
+    const damaged = h.shield < beforeShield || h.hull < beforeHull;
+    if (damaged && fromPlayer && h.hull > 0) this.onPlayerHit?.(target, this.def.id);
     if (h.hull <= 0) this._destroyShip(target);
+    return damaged;
   }
 
   /** 舰体归零：移出战场，模型拆成碎片散开并播放爆炸音效 */
@@ -640,7 +661,7 @@ export class CombatSystem {
       this.impacts.push({ t: 0 });
       if (this.impacts.length > 8) this.impacts.shift();
       // 固定伤害：每发鱼雷扣固定 HP，不随目标最大血量缩放
-      this._damage(targetShip, cfg.shieldDamage, cfg.hullDamage);
+      this._damage(targetShip, cfg.shieldDamage, cfg.hullDamage, true);
     };
     this.torpedoes.fire(from, to, cfg.speed_mps, targetFn, onHit);
     this.audio?.playTorpedoLaunch();
@@ -777,7 +798,7 @@ export class CombatSystem {
       this.aiShields.get(hit)?.impact(scenePos, 0.85);
       this.impacts.push({ t: 0 });
       if (this.impacts.length > 8) this.impacts.shift();
-      this._damage(hit, c.shieldDamage, c.hullDamage);
+      this._damage(hit, c.shieldDamage, c.hullDamage, true);
     }
   }
 

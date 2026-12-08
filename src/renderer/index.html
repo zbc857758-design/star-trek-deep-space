@@ -4,6 +4,11 @@
 <meta charset="UTF-8" />
 <title>Enterprise-D Flight</title>
 <style>
+body.black-hole-film > :not(#view):not(#black-hole-film-exit):not(script) { display:none !important; }
+body.black-hole-film #view { outline:none; }
+#black-hole-film-exit { position:fixed; top:12px; right:14px; z-index:100; padding:7px 12px; opacity:0; }
+#black-hole-film-exit:hover,#black-hole-film-exit:focus-visible { opacity:1; }
+
   :root {
     --bg: #05070d;
     --panel: rgba(10, 16, 28, 0.72);
@@ -38,28 +43,52 @@
   .ops-hint { color: var(--accent); white-space: nowrap; flex: none; }
   #ops-foot { margin-left: auto; color: rgba(124, 147, 170, 0.7); font-size: 9.5px; padding-left: 12px; flex: none; }
   #hud-msg {
-    position: absolute; top: 100%; left: 12px; margin-top: 4px; padding: 4px 9px;
+    position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 8px; padding: 5px 12px; max-width: calc(100vw - 2rem); white-space: normal; text-align: center;
     background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
     font: 10px ui-monospace, Menlo, monospace; color: var(--warn); display: none;
   }
 
-  /* 左上角：菜单下方的紧凑实时信息（信息栏在左，菜单不在左） */
+  /* 航行与舰况集中在视线下缘，保留中央飞船和瞄具空间。 */
   #ops-col {
-    position: fixed; top: 36px; left: 10px; width: 224px; z-index: 3;
-    display: flex; flex-direction: column; gap: 8px;
+    --hud-accent: #89e4ef; --hud-muted: #9fbac9;
+    position: fixed; bottom: clamp(11px, 3vh, 25px); left: 50%; transform: translateX(-50%);
+    width: min(59rem, calc(100% - 2rem)); z-index: 3;
+    display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px;
     pointer-events: none; user-select: none;
+    font: 11px/1.35 ui-monospace, "SF Mono", Menlo, monospace;
   }
-  #ops-info, #target-panel {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  .hud-bank {
+    min-width: 0; padding: 8px 12px 9px;
+    border: 1px solid #83cce835; border-top: 1px solid #95e6f58a;
+    background: linear-gradient(130deg, #0a1a26ea, #06121ed1);
+    position: relative;
   }
-
-  /* 紧凑实时信息 */
-  #ops-info { width: 224px; padding: 8px 10px; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px;
-    font: 10.5px/1.55 ui-monospace, Menlo, monospace; }
-  #ops-info .k { color: var(--dim); }
-  #ops-info .v { text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  #ops-info .v.hi { color: var(--accent); }
+  .hud-bank::before { content: ""; position: absolute; top: -1px; left: 0; width: 24px; height: 2px; background: var(--hud-accent); }
+  .hud-bank-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: #d6f5fb; font-weight: 650; }
+  .hud-bank-head small { color: var(--hud-accent); font-size: 9px; letter-spacing: .17em; }
+  .hud-bank-head::after { content: ""; flex: 1; border-top: 1px solid #83cce82c; }
+  .hud-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px 11px; }
+  .hud-metric { min-width: 0; border-left: 1px solid #83cce837; padding-left: 6px; }
+  .hud-metric .k { display: block; color: var(--hud-muted); font-size: 9px; }
+  .hud-metric .v { display: block; color: #e4f8ff; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .hud-metric.hud-feature .v { color: var(--hud-accent); font-weight: 700; font-size: clamp(12px, 1.4vw, 17px); }
+  .hud-health .v { color: #aadffb; }
+  .hud-wide { grid-column: span 2; }
+  #target-panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 7px;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  @media (max-width: 620px) {
+    #ops-col { width: calc(100% - 18px); gap: 5px; }
+    .hud-bank { padding: 5px 6px 6px; }
+    .hud-grid { gap: 4px; }
+    .hud-metric { padding-left: 4px; }
+    .hud-bank-head { gap: 5px; margin-bottom: 4px; }
+  }
+  @media (max-width: 410px) {
+    #ops-col { grid-template-columns: 1fr; }
+    .hud-bank-head small { display: none; }
+  }
   /* 星图（形态与功能保持不变，仅入口按钮移到菜单栏右端） */
   #starmap-btn {
     position: static; padding: 2px 5px; cursor: pointer; display: flex; align-items: center;
@@ -242,9 +271,166 @@
   .ss-actions button.danger { color: #ff9b8a; border-color: rgba(255, 120, 90, 0.35); }
   .ss-actions button.danger:hover { border-color: #ff9b8a; background: rgba(255, 120, 90, 0.1); }
   .ss-actions button:disabled { opacity: .35; cursor: not-allowed; }
+  .ss-lan { margin-top: 10px; font-size: 12px; color: var(--dim); }
+  .ss-lan summary { cursor: pointer; color: var(--accent); }
+  .ss-lan input { color: var(--ink, #eef7ff); background: #091625; border: 1px solid var(--line);
+    border-radius: 4px; padding: 5px 8px; max-width: 100%; }
+  #ss-lan-status, #ss-updates-status { display: block; padding-top: 5px; }
+  #ss-updates-auto { vertical-align: middle; padding: 0; }
+  #ss-updates .ss-actions { margin-top: 5px; }
+  #starmap-crew { color: #72e7ed; margin: 5px 0; font: 11px ui-monospace, monospace; }
+  #starmap-crew button { margin-inline-start: 6px; }
+  /* 舰桥交互：科研、船坞、星图共用 HUD 色彩与控件状态。 */
+  :is(#exp-panel, #starmap) {
+    --deck-accent: #89e4ef; --deck-muted: #9fbac9; --deck-line: #83cce840;
+    --deck-font: ui-monospace, "SF Mono", Menlo, monospace;
+    color-scheme: dark; scrollbar-width: thin; scrollbar-color: #476d7b #091723;
+  }
+  #exp-panel {
+    position: fixed; inset: auto 12px 106px auto; z-index: 6;
+    width: min(21rem, calc(100vw - 24px)); max-height: calc(100vh - 144px);
+    padding: 10px 12px; overflow: auto; overflow-wrap: anywhere;
+    color: var(--fg); border: 1px solid var(--deck-line); border-top-color: #95e6f58a;
+    background: linear-gradient(130deg,#0a1a26fa,#06121ef2);
+    font: 12px/1.45 var(--deck-font);
+  }
+  #exp-panel summary { cursor: pointer; color: var(--deck-accent); font-weight: 650; padding: 5px 0; }
+  #exp-panel summary small { margin-inline-end: 6px; color: var(--deck-muted); font-size: 10px; letter-spacing: .12em; }
+  .exp-section { border-top: 1px solid var(--deck-line); margin-top: 7px; padding-top: 7px; }
+  .exp-section h2 { margin: 0 0 5px; font: 600 10px/1.4 var(--deck-font); letter-spacing: .1em; color: var(--deck-accent); }
+  #exp-objective { margin: 0 0 7px; }
+  .exp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .exp-actions button { flex: 1 1 auto; }
+  #exp-mediation-proposal[hidden] { display: none; }
+  #exp-panel #exp-orbital-weather[hidden] { display: none; }
+  #exp-mediation-proposal label { display: grid; flex: 1 1 8em; gap: 3px; color: var(--deck-muted); }
+  #exp-mediation-proposal select {
+    min-height: 28px; font: inherit; color: var(--fg); color-scheme: dark;
+    background: #102433; border: 1px solid var(--deck-line); border-radius: 3px;
+  }
+  .exp-section > button { width: 100%; text-align: left; }
+  #exp-panel :is(output, small[role="status"]), .sm-dock-hint, #starmap-status {
+    color: var(--deck-muted); font: 11px/1.45 var(--deck-font); overflow-wrap: anywhere;
+  }
+  #exp-panel :is(output, small[role="status"]) { display: block; margin: 4px 0 5px; }
+  #exp-panel :is(output, small[role="status"]):empty { margin: 0; }
+  .sm-dock-hint { margin-top: 7px; padding: 5px 8px; border-inline-start: 2px solid var(--deck-accent); }
+  :is(#exp-panel, #starmap) button {
+    border: 1px solid var(--deck-line); border-radius: 3px; padding: 5px 9px; min-height: 28px;
+    color: var(--fg); background: #102433; font: 11px/1.35 var(--deck-font); cursor: pointer;
+  }
+  :is(#exp-panel, #starmap) button.primary { color: var(--deck-accent); border-color: #89e4ef7a; }
+  :is(#exp-panel, #starmap) button:hover:not(:disabled) { color: #e4f8ff; border-color: var(--deck-accent); background: #1a3849; }
+  :is(#exp-panel, #starmap) :is(button, summary, input):focus-visible {
+    outline: 2px solid var(--deck-accent); outline-offset: 2px;
+  }
+  :is(#exp-panel, #starmap) button:disabled {
+    opacity: 1; cursor: not-allowed; color: #99adb9; border-color: #466071; background: #142330;
+  }
+  #starmap { width: min(520px, calc(100vw - 24px)); max-height: calc(100vh - 70px); overflow: auto; }
+  #starmap-canvas { border-radius: 4px; }
+  #starmap .sm-search { position: relative; }
+  #starmap .sm-results { top: calc(100% + 4px); left: 0; right: 0; max-height: min(220px, 36vh); }
+  #starmap .sm-ship-row.on { border-color: var(--warn); }
+  .sm-focus-head, .sm-focus-sub, .sm-focus-actions { flex-wrap: wrap; }
+  .sm-focus-identity { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+  .faction-badge {
+    display: inline-flex; align-items: center; gap: 4px; padding: 1px 5px;
+    border: 1px solid var(--faction-line, #d4c1eb59); color: var(--faction-accent, #d4c1eb);
+    font: 10px/1.4 ui-monospace, Menlo, monospace; white-space: nowrap;
+  }
+  .faction-badge[hidden] { display: none; }
+  .faction-badge::before {
+    content: ""; width: 15px; height: 15px; flex: none; background: currentColor;
+    -webkit-mask: var(--faction-mark) center / contain no-repeat;
+    mask: var(--faction-mark) center / contain no-repeat;
+  }
+  .faction-badge[data-faction="federation"] {
+    --faction-accent: #89e4ef; --faction-line: #89e4ef59;
+    --faction-mark: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%202%2021%2021l-9-5-9%205Z%22/%3E%3Cpath%20d%3D%22M12%208v6m-3-3h6%22/%3E%3C/svg%3E");
+  }
+  .faction-badge[data-faction="romulan"] {
+    --faction-accent: #a7de81; --faction-line: #a7de8159;
+    --faction-mark: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m2%205%206%203%204%204%204-4%206-3-3%207-5%201%203%207-5-3-5%203%203-7-5-1Z%22/%3E%3Cpath%20d%3D%22M9%208h6%22/%3E%3C/svg%3E");
+  }
+  #starmap:has(#sm-faction-badge[data-faction="romulan"]:not([hidden])) {
+    --deck-accent: #a7de81; --deck-line: #a7de8159;
+  }
+  .faction-badge[data-faction="klingon"] {
+    --faction-accent: #ffae91; --faction-line: #ffae9159;
+    --faction-mark: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%2021V4m0%2011L4%207%203%203l5%202%204%208%204-8%205-2-1%204-8%208m-5%204%205-4%205%204%22/%3E%3C/svg%3E");
+  }
+  #starmap:has(#sm-faction-badge[data-faction="klingon"]:not([hidden])) {
+    --deck-accent: #ffae91; --deck-line: #ffae9159;
+  }
+  .faction-badge[data-faction="neutral"] {
+    --faction-accent: #d4c1eb; --faction-line: #d4c1eb59;
+    --faction-mark: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m12%203%209%209-9%209-9-9Z%22/%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%222.5%22/%3E%3C/svg%3E");
+  }
+  #starmap:has(#sm-faction-badge[data-faction="neutral"]:not([hidden])) {
+    --deck-accent: #d4c1eb; --deck-line: #d4c1eb59;
+  }
+  @media (min-width: 900px) {
+    body:has(#starmap:not(.hidden):not(.big)) #exp-panel { inset-inline: 12px auto; }
+  }
+  @media (max-width: 899px) {
+    #starmap { z-index: 7; right: 12px; }
+  }
+  @media (max-width: 620px) {
+    #exp-panel { bottom: 118px; max-height: calc(100vh - 156px); }
+  }
+  @media (pointer: coarse) {
+    :is(#exp-panel, #starmap) button, #exp-panel summary { min-height: 42px; }
+  }
   .ss-hint { margin-top: 10px; font: 10.5px ui-monospace, Menlo, monospace; color: var(--dim); }
   .ss-empty { padding: 26px; text-align: center; color: var(--dim); line-height: 1.8; }
+  #pause-menu {
+    --p-accent: #88e7ee; --p-muted: #a6c2d0;
+    box-sizing: border-box; color: #e8f7fc;
+    background: linear-gradient(143deg,#102632f8,#081723fa 53%,#0a1b2afc);
+    border: 1px solid #4d8498; border-top: 2px solid #78cbd5;
+    border-radius: 5px; width: min(43rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem); padding: 1.25rem 1.45rem;
+    overflow: auto; color-scheme: dark; scrollbar-width: thin; scrollbar-color: #436d80 #0b1c29;
+    box-shadow: 0 22px 75px #030913bb;
+  }
+  #pause-menu:not([open]), #pause-menu [hidden] { display: none; }
+  #pause-menu::backdrop { background: #040a13b0; backdrop-filter: blur(5px); }
+  #pause-menu :is(p, h1, h2) { margin: 0; }
+  #pause-menu h1 { font-size: 1.7rem; font-weight: 660; }
+  #pause-menu h2 { font-size: 1rem; font-weight: 600; }
+  .pause-header { display: flex; align-items: end; justify-content: space-between; gap: 1rem; padding-bottom: .85rem; border-bottom: 1px solid #4f839a52; margin-bottom: .9rem; }
+  .pause-header p { color: var(--p-accent); font: .65rem ui-monospace,Menlo,monospace; letter-spacing: .16em; margin-bottom: .4rem !important; }
+  .pause-header small { color: var(--p-muted); font: .67rem ui-monospace,Menlo,monospace; white-space: nowrap; }
+  .pause-home { display: grid; gap: .6rem; max-width: 17rem; margin: 1.25rem auto .35rem; text-align: center; }
+  .pause-home small { color: var(--p-muted); margin-top: .35rem; }
+  #pause-menu button {
+    color: #e8f7fc; background: #102935; border: 1px solid #447484;
+    border-radius: 3px; padding: .52rem .88rem; font: inherit; cursor: pointer;
+  }
+  #pause-menu button:hover { background: #1c4150; border-color: var(--p-accent); }
+  #pause-menu button:focus-visible, #pause-menu input:focus-visible { outline: 2px solid var(--p-accent); outline-offset: 2px; }
+  #pause-menu .pause-primary { color: #071b25; background: #8ce4e9; border-color: #9ef3f5; font-weight: 700; }
+  #pause-menu .pause-primary:hover { background: #a0f3f2; }
+  .pause-actions { display: flex; justify-content: space-between; gap: .5rem; }
+  .pause-section { border-top: 1px solid #47798c60; padding-top: .75rem; margin-top: .9rem; }
+  .pause-section h2 { display: flex; align-items: center; gap: .55rem; }
+  .pause-section h2 span { color: var(--p-accent); border: 1px solid #47798c85; padding: .12rem .3rem; font: .7rem ui-monospace,Menlo,monospace; }
+  .pause-section p, .pause-status { color: var(--p-muted); font-size: .82rem; }
+  .pause-section p { margin-top: .35rem !important; }
+  .pause-section label { display: grid; grid-template-columns: minmax(7rem, auto) 1fr 2.7rem; align-items: center; gap: .65rem; font-size: .9rem; margin-top: .5rem; }
+  .pause-section input[type=range] { accent-color: var(--p-accent); width: 100%; min-width: 0; }
+  .pause-section output { text-align: right; font-variant-numeric: tabular-nums; color: var(--p-accent); }
+  .pause-key-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .28rem .85rem; margin-top: .6rem; max-height: min(36vh,16rem); overflow: auto; padding: .2rem .4rem .2rem .1rem; scrollbar-width: thin; scrollbar-color: #436d80 #0b1c29; }
+  .pause-key-row { display: flex; justify-content: space-between; align-items: center; gap: .4rem; font-size: .85rem; min-width: 0; border-bottom: 1px solid #47798c44; padding-bottom: .22rem; }
+  .pause-key-row button { padding: .27rem .5rem !important; min-width: 3.5rem; text-align: center; }
+  #pause-menu .pause-status { margin-top: .6rem; min-height: 1.1rem; }
+  @media (max-width: 30rem) {
+    #pause-menu { padding: .85rem; }
+    .pause-key-list { grid-template-columns: 1fr; }
+  }
 </style>
+<link rel="stylesheet" href="app://bundle/src/renderer/settings/firstOfficerTutorial.css">
 <script type="importmap">
 {
   "imports": {
@@ -255,9 +441,11 @@
   }
 }
 </script>
+<link rel="stylesheet" href="app://bundle/src/renderer/space/blackHoleOptics.css">
 </head>
 <body>
-  <canvas id="view"></canvas>
+  <canvas id="view" tabindex="-1"></canvas>
+  <button id="black-hole-film-exit" type="button" hidden>退出电影镜头（Esc）</button>
 
   <!-- 顶部通栏：数字键多级菜单（很低，铺满整个窗口宽度） -->
   <div id="ops-menu">
@@ -274,21 +462,28 @@
     </button>
   </div>
 
-  <!-- 左上角：菜单下方的紧凑实时信息（信息栏在左，菜单不在左） -->
-  <div id="ops-col">
-    <div id="ops-info">
-      <div class="k">速度</div><div class="v" id="hud-speed">0 m/s</div>
-      <div class="k">高度</div><div class="v" id="hud-alt">0 m</div>
-      <div class="k">对地垂直</div><div class="v" id="hud-vspeed">0.0 m/s</div>
-      <div class="k">推进</div><div class="v hi" id="hud-throttle">滑行</div>
-      <div class="k">曲速</div><div class="v hi" id="hud-warp">关闭</div>
-      <div class="k">武器</div><div class="v"><span id="wp-state">STANDBY</span> · <span id="wp-phaser-text">就绪</span></div>
-      <div class="k">护盾</div><div class="v" id="hud-shield">10000 / 10000</div>
-      <div class="k">舰体</div><div class="v" id="hud-hull">10000 / 10000</div>
-      <div class="k">鱼雷</div><div class="v" id="wp-torp-text">5/5</div>
-      <div class="k">脉冲</div><div class="v" id="hud-pulse">就绪</div>
-      <div class="k">时间</div><div class="v" id="hud-time">1×</div>
-    </div>
+  <div id="ops-col" aria-label="飞行仪表">
+    <section id="ops-info" class="hud-bank" aria-label="航行">
+      <div class="hud-bank-head">航行 <small>FLIGHT</small></div>
+      <div class="hud-grid">
+        <div class="hud-metric hud-feature"><span class="k">航速</span><span class="v" id="hud-speed">0 m/s</span></div>
+        <div class="hud-metric hud-feature"><span class="k">高度</span><span class="v" id="hud-alt">0 m</span></div>
+        <div class="hud-metric hud-feature"><span class="k">曲速</span><span class="v" id="hud-warp">关闭</span></div>
+        <div class="hud-metric"><span class="k">对地垂直</span><span class="v" id="hud-vspeed">0.0 m/s</span></div>
+        <div class="hud-metric"><span class="k">推进</span><span class="v" id="hud-throttle">滑行</span></div>
+        <div class="hud-metric"><span class="k">时间倍率</span><span class="v" id="hud-time">1×</span></div>
+      </div>
+    </section>
+    <section class="hud-bank" aria-label="舰况">
+      <div class="hud-bank-head">舰况 <small>SHIP SYS</small></div>
+      <div class="hud-grid">
+        <div class="hud-metric hud-health"><span class="k">护盾</span><span class="v" id="hud-shield">10000 / 10000</span></div>
+        <div class="hud-metric hud-health"><span class="k">舰体</span><span class="v" id="hud-hull">10000 / 10000</span></div>
+        <div class="hud-metric"><span class="k">脉冲</span><span class="v" id="hud-pulse">就绪</span></div>
+        <div class="hud-metric hud-wide"><span class="k">武器</span><span class="v"><span id="wp-state">STANDBY</span> · <span id="wp-phaser-text">就绪</span></span></div>
+        <div class="hud-metric"><span class="k">鱼雷</span><span class="v" id="wp-torp-text">5/5</span></div>
+      </div>
+    </section>
   </div>
 
   <!-- 锁定 UI：三段短圆弧（圆头），延长可拼成一整圆；仅悬停待锁定阶段显示 -->
@@ -337,14 +532,140 @@
       <div class="ss-list" id="ss-list"></div>
       <div class="ss-actions">
         <button id="ss-start" class="primary" disabled>进入舰桥</button>
+        <button id="ss-exploration" type="button" hidden>银河探索 · 训练远征</button>
         <button id="ss-edit" disabled>编辑飞船</button>
         <button id="ss-delete" class="danger" disabled>删除飞船</button>
         <button id="ss-open-ships">打开飞船文件夹</button>
         <button id="ss-refresh">刷新列表</button>
       </div>
+      <details class="ss-lan" id="ss-lan" hidden>
+        <summary>本地联机</summary>
+        <div class="ss-world">
+          <input id="ss-lan-url" type="url" maxlength="80" aria-label="房间地址" placeholder="http://127.0.0.1:端口" spellcheck="false">
+          <input id="ss-lan-code" maxlength="24" aria-label="房间口令" placeholder="房间口令" spellcheck="false" autocomplete="off">
+          <button id="ss-lan-host" type="button">开本机房间</button>
+          <button id="ss-lan-join" type="button">加入房间</button>
+          <button id="ss-lan-solo" type="button">返回单人</button>
+        </div>
+        <output id="ss-lan-status" aria-live="polite">选同一场景，开房或加入后正常选船出发。</output>
+      </details>
+      <details class="ss-lan" id="ss-updates" hidden>
+        <summary>游戏更新</summary>
+        <label><input id="ss-updates-auto" type="checkbox"> 启动时自动检查</label>
+        <div class="ss-actions">
+          <button id="ss-updates-check" type="button">检查更新</button>
+          <button id="ss-updates-open" type="button" hidden>打开发布页</button>
+        </div>
+        <output id="ss-updates-status" aria-live="polite"></output>
+      </details>
       <div class="ss-hint" id="ss-hint">读取 ships/ 飞船文件夹…</div>
     </div>
   </div>
+
+  <details id="exp-panel" hidden open>
+    <summary><small>SCIENCE</small>探索终端</summary>
+    <section class="exp-section" aria-label="测绘">
+      <h2>测绘任务</h2>
+      <p id="exp-objective"></p>
+      <div class="exp-actions">
+        <button id="exp-course" type="button">设置航线</button>
+        <button id="exp-action" class="primary" type="button" aria-describedby="exp-feedback">开始扫描</button>
+      </div>
+      <output id="exp-feedback" aria-live="polite"></output>
+    </section>
+    <section id="exp-galaxy" class="exp-section" aria-label="银河航线" hidden>
+      <h2>银河航线</h2>
+      <p id="exp-galaxy-state"></p>
+      <button id="exp-galaxy-route" type="button">在星图定位银河航点</button>
+      <button id="exp-seven-route" type="button" hidden>在星图定位七曜试飞区</button>
+      <button id="exp-lagrange-route" type="button" hidden>在星图定位等边三星</button>
+      <button id="exp-relativity-route" type="button" hidden>在星图定位弦渊黑洞</button>
+      <button id="exp-compact-route" type="button" hidden>在星图定位新发现的黑洞</button>
+      <button id="exp-kerr-route" type="button" hidden>在星图定位隐潮黑洞</button>
+      <button id="exp-black-hole-optics" type="button" hidden>打开黑洞光学观测</button>
+      <button id="exp-black-hole-film" type="button" hidden>舰外电影镜头</button>
+      <div id="exp-galaxy-planets" class="exp-actions" aria-label="选择行星航线"></div>
+      <button id="exp-galaxy-survey" class="primary" type="button" hidden aria-describedby="exp-galaxy-survey-status">测绘选中的行星</button>
+      <output id="exp-galaxy-survey-status" aria-live="polite" hidden></output>
+      <div id="exp-terrain-inspection" hidden>
+        <div class="exp-actions">
+          <button id="exp-terrain-intent" type="button">开启近地地形调查</button>
+          <button id="exp-terrain-orbit" type="button">转入近地调查轨道</button>
+        </div>
+        <output id="exp-terrain-state" aria-live="polite"></output>
+      </div>
+      <output id="exp-orbital-weather" hidden></output>
+      <details id="exp-galaxy-brief" hidden>
+        <summary>舰长简报</summary>
+        <p id="exp-galaxy-brief-result"></p>
+        <p>基础读数来自轨道测绘模型。M 级待评估，早晚温差未测，文明状态未知。</p>
+      </details>
+    </section>
+    <section id="exp-compact-research" class="exp-section" aria-label="黑洞观测委托" hidden>
+      <h2>黑洞观测委托</h2>
+      <output id="exp-compact-research-status" aria-live="polite"></output>
+      <button id="exp-compact-upload" class="primary" type="button" hidden>舰上上传观测数据</button>
+    </section>
+    <section class="exp-section" aria-label="巡航信号">
+      <h2>巡航信号</h2>
+      <p id="exp-patrol-objective"></p>
+      <div class="exp-actions">
+        <button id="exp-patrol-course" type="button" disabled>设置巡航航线</button>
+        <button id="exp-patrol-scan" class="primary" type="button" disabled>扫描信号</button>
+        <button id="exp-patrol-withdraw" type="button" hidden>结束调查</button>
+        <button id="exp-ruins-next-view" type="button" hidden>换观测位</button>
+        <button id="exp-patrol-next" type="button" disabled>下一个信号</button>
+      </div>
+      <output id="exp-patrol-status" aria-live="polite"></output>
+      <div id="exp-facility-choices" hidden>
+        <div class="exp-actions">
+          <button id="exp-facility-guidance" type="button" aria-describedby="exp-patrol-status">供电给救援导航</button>
+          <button id="exp-facility-archive" type="button" aria-describedby="exp-patrol-status">供电给档案台</button>
+        </div>
+      </div>
+      <div id="exp-mediation" hidden>
+        <p id="exp-mediation-terms"></p>
+        <div id="exp-mediation-proposal" class="exp-actions" hidden>
+          <label>民运船队
+            <select id="exp-med-transport" aria-describedby="exp-mediation-terms">
+              <option value="0">甲频道</option><option value="1">乙频道</option><option value="2">丙频道</option>
+            </select>
+          </label>
+          <label>科研观测组
+            <select id="exp-med-science" aria-describedby="exp-mediation-terms">
+              <option value="0">甲频道</option><option value="1">乙频道</option><option value="2">丙频道</option>
+            </select>
+          </label>
+          <button id="exp-med-propose" class="primary" type="button" aria-describedby="exp-mediation-terms">提交分流方案</button>
+        </div>
+      </div>
+      <div id="exp-q-choices" hidden>
+        <p id="exp-q-prompt"></p>
+        <div class="exp-actions">
+          <button id="exp-q-a" type="button">甲组始终相同</button>
+          <button id="exp-q-b" type="button">乙组始终相同</button>
+          <button id="exp-q-withdraw" type="button">结束调查</button>
+        </div>
+      </div>
+    </section>
+    <section id="exp-rescue-manifest" class="exp-section" aria-label="救援移交" hidden>
+      <h2>舰上医务室</h2>
+      <div class="exp-actions">
+        <button id="exp-rescue-route" type="button" aria-describedby="exp-rescue-status" disabled>设置医疗航线</button>
+        <button id="exp-rescue-deliver" class="primary" type="button" aria-describedby="exp-rescue-status" disabled>移交乘员</button>
+      </div>
+      <output id="exp-rescue-status" aria-live="polite"></output>
+    </section>
+    <section class="exp-section" aria-label="联邦船坞">
+      <h2>联邦船坞</h2>
+      <button id="exp-dock-route" type="button" aria-describedby="exp-dock-route-status" disabled>在星图定位地球船坞</button>
+      <small id="exp-dock-route-status" role="status"></small>
+      <button id="exp-repair" type="button" aria-describedby="exp-repair-status" disabled>免费维修并补满护盾</button>
+      <small id="exp-repair-status" role="status"></small>
+      <button id="exp-shield-upgrade" class="primary" type="button" aria-describedby="exp-engineering-status" disabled>安装护盾扩容 +10%</button>
+      <small id="exp-engineering-status" role="status"></small>
+    </section>
+  </details>
 
   <!-- 右上角星图 -->
   <div id="starmap" class="hidden">
@@ -356,13 +677,18 @@
       </span>
     </div>
     <div class="sm-search">
-      <input id="starmap-search" type="text" placeholder="搜索天体 / 飞船名称（如 火星 / 大和号 / Odyss…）" autocomplete="off" />
+      <input id="starmap-search" type="text" aria-label="搜索天体或飞船" placeholder="搜索天体 / 飞船名称（如 火星 / 大和号 / Odyss…）" autocomplete="off" />
+      <div id="starmap-results" class="sm-results hidden"></div>
     </div>
-    <div id="starmap-results" class="sm-results hidden"></div>
     <canvas id="starmap-canvas" width="840" height="640"></canvas>
     <div id="starmap-focus" class="sm-focus hidden">
       <div class="sm-focus-head">
-        <span id="sm-focus-name">—</span>
+        <div class="sm-focus-identity">
+          <span id="sm-focus-name">—</span>
+          <span id="sm-faction-badge" class="faction-badge" data-faction="neutral" hidden>
+            <span id="sm-faction-label">中立</span>
+          </span>
+        </div>
         <span class="sm-focus-actions">
           <button id="sm-focus-back" type="button">星系视图</button>
           <button id="sm-focus-warp" type="button" class="primary">曲速导航</button>
@@ -375,10 +701,65 @@
           <button id="sm-focus-warp-intercept" type="button" class="primary" disabled>曲速拦截</button>
         </span>
       </div>
+      <div id="sm-federation-hint" class="sm-dock-hint" hidden>已选中联邦船坞。自行选择拦截方式，接近后从对接菜单选泊位。</div>
       <div id="sm-ships" class="sm-ships hidden"></div>
     </div>
+    <div id="starmap-crew" hidden></div>
     <div id="starmap-status">未选择目标</div>
   </div>
+  <aside id="first-officer-briefing" aria-labelledby="tutorial-title" hidden>
+    <header><strong>舰桥通讯 · 大副</strong><small data-tut-progress></small></header>
+    <div aria-live="polite">
+      <h2 id="tutorial-title" data-tut-title></h2>
+      <p data-tut-line></p>
+    </div>
+    <div class="tutorial-actions">
+      <button type="button" data-tut-prev hidden>上一步</button>
+      <button type="button" data-tut-map hidden>打开星图</button>
+      <button type="button" data-tut-next>开始引导</button>
+      <button type="button" data-tut-skip>跳过</button>
+    </div>
+  </aside>
+  <dialog id="pause-menu" aria-labelledby="pause-title">
+    <header class="pause-header">
+      <div><p>STAR TREK · DEEP SPACE</p><h1 id="pause-title">已暂停</h1></div>
+      <small>舰桥终端</small>
+    </header>
+    <section data-view="home" class="pause-home">
+      <button type="button" data-resume class="pause-primary">继续游戏</button>
+      <button type="button" data-settings>设置</button>
+      <button type="button" data-tutorial hidden>大副 · 新手教程</button>
+      <small><kbd>Esc</kbd> 返回游戏</small>
+    </section>
+    <section data-view="settings" class="pause-settings" hidden>
+      <div class="pause-actions"><button type="button" data-back>返回</button><button type="button" data-reset>恢复默认</button></div>
+      <section aria-label="音量" class="pause-section">
+        <h2><span aria-hidden="true">01</span> 音量</h2>
+        <label>总音量 <input type="range" min="0" max="100" step="1" data-volume="master"><output></output></label>
+        <label>飞行音效 <input type="range" min="0" max="100" step="1" data-volume="flight"><output></output></label>
+        <label>战斗与界面音效 <input type="range" min="0" max="100" step="1" data-volume="effects"><output></output></label>
+      </section>
+      <section aria-label="键位" class="pause-section">
+        <h2><span aria-hidden="true">02</span> 键位</h2>
+        <p>点按当前键位，再按下新键。数字键留给操作菜单。</p>
+        <div data-key-list class="pause-key-list"></div>
+      </section>
+      <p role="status" class="pause-status" aria-live="polite"></p>
+    </section>
+  </dialog>
+  <dialog id="black-hole-optical-dialog" aria-labelledby="black-hole-optical-title">
+    <header class="black-hole-optical-top">
+      <div><small>OPTICAL OBSERVATORY</small><h2 id="black-hole-optical-title">黑洞 · 光学观测</h2></div>
+      <div class="black-hole-optical-actions">
+        <button id="black-hole-optical-detail" type="button" aria-pressed="false">高清定格</button>
+        <button id="black-hole-optical-record" type="button" hidden disabled>保存光学观测</button>
+        <button id="black-hole-optical-close" type="button" autofocus>返回舰桥</button>
+      </div>
+    </header>
+    <canvas id="black-hole-optical-canvas" aria-label="实时计算的黑洞引力透镜图像"></canvas>
+    <p id="black-hole-optical-status" role="status"></p>
+    <p id="black-hole-optical-research" role="status"></p>
+  </dialog>
   <script type="module" src="app://bundle/src/renderer/main.js"></script>
 </body>
 </html>

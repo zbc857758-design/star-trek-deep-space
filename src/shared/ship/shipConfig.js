@@ -76,7 +76,8 @@ export function normalizeShipDef(raw = {}) {
     shortName: String(def.shortName ?? def.name ?? id),
     aliases: Array.isArray(def.aliases) ? def.aliases.map(String) : [],
     class: String(def.class ?? 'Unknown'),
-    faction: String(def.faction ?? 'federation'),
+    faction: String(def.faction ?? 'neutral'),
+    hostility: def.hostility === 'implacable' ? 'implacable' : 'wary',
     role: String(def.role ?? 'friendly'),        // player | friendly | enemy
     playable: def.playable !== false,
     // false = 只出现在开始界面的可驾驶列表，不自动刷进场景（未在 index.json 配置的类）
